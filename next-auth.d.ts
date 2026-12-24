@@ -15,5 +15,7 @@ declare module "next-auth" {
 declare module "next-auth/jwt" {
   interface JWT {
     id?: string;
+    // How this session was opened, checked against the database on every read.
+    signedInWith?: { provider: string; providerAccountId: string };
   }
 }
