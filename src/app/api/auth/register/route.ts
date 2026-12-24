@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import prisma from "@/lib/prisma";
+import { allowRegistration, clientIp } from "@/lib/rate-limit";
 
 const EMAIL_PATTERN = /^\S+@\S+\.\S+$/;
 
@@ -30,6 +31,13 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { message: "Password must be at least 8 characters" },
         { status: 400 }
+      );
+    }
+
+    if (!(await allowRegistration(clientIp(req.headers.get("x-forwarded-for"))))) {
+      return NextResponse.json(
+        { message: "Too many attempts. Please try again in an hour." },
+        { status: 429 }
       );
     }
 

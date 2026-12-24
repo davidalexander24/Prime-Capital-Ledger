@@ -38,7 +38,7 @@ A full-stack Next.js app that lets investors track holdings across brokerages, i
 
 **Authentication**
 - Google OAuth sign-in
-- Email + password with bcrypt hashing
+- Email + password with bcrypt hashing and Redis-backed attempt limits
 - One account per email: the first Google sign-in keeps the data, retires the password and ends its open sessions
 - NextAuth JWT sessions, protected dashboard routes
 

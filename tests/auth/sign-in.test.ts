@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi 
 import { Browser } from "../support/browser";
 import { accounts, clearDatabase, prisma, users } from "../support/database";
 import { startGoogle } from "../support/google";
-import { resetRedis } from "../support/redis";
+import { resetRedis, stopRedis } from "../support/redis";
 import { authOptions } from "@/lib/auth";
 
 vi.mock("@/lib/prisma", async () => ({ default: (await import("../support/database")).prisma }));
@@ -147,4 +147,66 @@ describe("sessions", () => {
 
     expect(await browser.userId()).toBe(users[0].id);
   });
+});
+
+describe("limits", () => {
+  const LATER = 61 * 60 * 1000;
+
+  async function wrongPasswords(from: Browser, times: number, email = PERSON.email) {
+    let last;
+    for (let i = 0; i < times; i++) last = await from.passwordLogin(email, "wrong-password");
+    return last!.error;
+  }
+
+  beforeEach(async () => {
+    await new Browser("192.0.2.1").register(PERSON.email, PASSWORD);
+  });
+
+  test("ten sign-ins for one email from one address, then not even the right password works for a while", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    expect(await wrongPasswords(browser, 10)).toBe("CredentialsSignin");
+
+    expect((await browser.passwordLogin(PERSON.email, PASSWORD)).error).toBe("TooManyAttempts");
+    expect(await browser.userId()).toBeNull();
+
+    vi.setSystemTime(Date.now() + LATER);
+    expect((await browser.passwordLogin(PERSON.email, PASSWORD)).error).toBeNull();
+  });
+
+  test("one address alone cannot lock the owner out elsewhere", async () => {
+    await wrongPasswords(browser, 60);
+
+    const owner = new Browser("192.0.2.1");
+    expect((await owner.passwordLogin(PERSON.email, PASSWORD)).error).toBeNull();
+  });
+
+  test("many addresses together reach the limit of one email", async () => {
+    for (let i = 0; i < 10; i++) await wrongPasswords(new Browser(`198.51.100.${i}`), 10);
+
+    expect((await new Browser("192.0.2.1").passwordLogin(PERSON.email, PASSWORD)).error).toBe("TooManyAttempts");
+  }, 30_000);
+
+  test("one address cannot try many emails", async () => {
+    for (let i = 0; i < 50; i++) await browser.passwordLogin(`person${i}@example.com`, "wrong-password");
+
+    expect((await browser.passwordLogin(PERSON.email, PASSWORD)).error).toBe("TooManyAttempts");
+  }, 30_000);
+
+  test("ten registrations an hour from one address", async () => {
+    for (let i = 0; i < 10; i++) {
+      expect((await browser.register(`person${i}@example.com`, PASSWORD)).status).toBe(201);
+    }
+
+    expect((await browser.register("one-more@example.com", PASSWORD)).status).toBe(429);
+    expect((await new Browser("192.0.2.1").register("one-more@example.com", PASSWORD)).status).toBe(201);
+  }, 30_000);
+
+  test("signing in and registering still work while Redis is down", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    stopRedis();
+
+    expect((await browser.register("new@example.com", PASSWORD)).status).toBe(201);
+    expect((await browser.passwordLogin("new@example.com", PASSWORD)).error).toBeNull();
+    expect(await browser.userId()).not.toBeNull();
+  }, 10_000);
 });

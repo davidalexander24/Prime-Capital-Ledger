@@ -6,6 +6,7 @@ import GoogleProvider, { type GoogleProfile } from "next-auth/providers/google";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import bcrypt from "bcryptjs";
 import prisma from "@/lib/prisma";
+import { allowSignIn, clientIp } from "@/lib/rate-limit";
 
 // Compared against when an email has no password, so that answer takes as long
 // as a wrong password does.
@@ -65,9 +66,13 @@ export const authOptions: NextAuthOptions = {
         email: { label: "Email", type: "email", placeholder: "you@example.com" },
         password: { label: "Password", type: "password" }
       },
-      async authorize(credentials) {
+      async authorize(credentials, req) {
         const { email, password } = credentials ?? {};
         if (typeof email !== "string" || typeof password !== "string") return null;
+
+        if (!(await allowSignIn(email, clientIp(req.headers?.["x-forwarded-for"])))) {
+          throw new Error("TooManyAttempts");
+        }
 
         const user = await prisma.user.findUnique({ where: { email } });
         const isPasswordValid = await bcrypt.compare(password, user?.password ?? NO_PASSWORD_HASH);

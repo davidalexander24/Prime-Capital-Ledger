@@ -34,7 +34,11 @@ export default function LoginPage() {
         // One message for every credentials failure, so the page never says
         // whether an email has an account. Google is mentioned because signing
         // in with it once retires the password.
-        setError("Invalid email or password. If you have signed in with Google before, use Google again.");
+        setError(
+          res.error === "TooManyAttempts"
+            ? "Too many attempts. Please try again later, or sign in with Google."
+            : "Invalid email or password. If you have signed in with Google before, use Google again."
+        );
       } else if (res?.ok) {
         // Stay pending until the dashboard replaces this page, so the button
         // never looks idle while the server is still rendering it.
