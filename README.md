@@ -203,6 +203,7 @@ Open http://localhost:3000 and sign in.
 | `npm run start` | Run the production server |
 | `npm run db:seed` | Seed development data (`prisma/seed.ts`) |
 | `npm run lint` | Run ESLint |
+| `npm test` | Run the tests (Vitest, no database needed) |
 
 ---
 
