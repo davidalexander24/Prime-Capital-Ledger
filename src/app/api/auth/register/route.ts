@@ -5,6 +5,15 @@ import prisma from "@/lib/prisma";
 
 const EMAIL_PATTERN = /^\S+@\S+\.\S+$/;
 
+// This does tell a stranger that an email is registered. Without a confirmation
+// email there is no way around it: the same answer for both cases would only
+// move the question to the next sign-in, and leave the owner without a hint.
+const emailTaken = () =>
+  NextResponse.json(
+    { message: "An account with this email already exists. Sign in instead, or continue with Google." },
+    { status: 409 }
+  );
+
 export async function POST(req: Request) {
   try {
     const body = await req.json();
@@ -28,12 +37,7 @@ export async function POST(req: Request) {
       where: { email },
     });
 
-    if (existingUser) {
-      return NextResponse.json(
-        { message: "User with this email already exists" },
-        { status: 409 }
-      );
-    }
+    if (existingUser) return emailTaken();
 
     // hash password
     const hashedPassword = await bcrypt.hash(password, 10);
@@ -56,10 +60,7 @@ export async function POST(req: Request) {
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === "P2002"
     ) {
-      return NextResponse.json(
-        { message: "User with this email already exists" },
-        { status: 409 }
-      );
+      return emailTaken();
     }
     console.error("Registration Error:", error);
     return NextResponse.json(

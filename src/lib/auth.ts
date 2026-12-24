@@ -7,6 +7,10 @@ import { PrismaAdapter } from "@auth/prisma-adapter";
 import bcrypt from "bcryptjs";
 import prisma from "@/lib/prisma";
 
+// Compared against when an email has no password, so that answer takes as long
+// as a wrong password does.
+const NO_PASSWORD_HASH = "$2b$10$4Pl5jxlRljC.lKTJBa3kHOwsEGjCB5fStYk/nonFIeMoTfRnP5OiK";
+
 const prismaAdapter = PrismaAdapter(prisma) as Adapter;
 
 // Registration never checks that the email belongs to the person typing it.
@@ -62,23 +66,12 @@ export const authOptions: NextAuthOptions = {
         password: { label: "Password", type: "password" }
       },
       async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) {
-          throw new Error("Invalid credentials");
-        }
+        const { email, password } = credentials ?? {};
+        if (typeof email !== "string" || typeof password !== "string") return null;
 
-        const user = await prisma.user.findUnique({
-          where: { email: credentials.email }
-        });
-
-        if (!user || !user.password) {
-          throw new Error("User not found");
-        }
-
-        const isPasswordValid = await bcrypt.compare(credentials.password, user.password);
-
-        if (!isPasswordValid) {
-          throw new Error("Invalid password");
-        }
+        const user = await prisma.user.findUnique({ where: { email } });
+        const isPasswordValid = await bcrypt.compare(password, user?.password ?? NO_PASSWORD_HASH);
+        if (!user?.password || !isPasswordValid) return null;
 
         return {
           id: user.id,
