@@ -1,7 +1,7 @@
 "use server";
 
 import prisma from "@/lib/prisma";
-import { ratio, type Decimal } from "@/lib/ledger";
+import { Decimal, ratio } from "@/lib/ledger";
 import { getPortfolioToday } from "@/lib/portfolio";
 import { getCompanyNames } from "@/lib/requestData";
 import { getServerSession } from "next-auth";
@@ -161,14 +161,11 @@ export async function applyStockSplit(
 
     await prisma.$transaction(async (tx) => {
       for (const t of transactions) {
-        const newQty = Number(t.quantity) * splitRatio;
-        const newPrice = Number(t.executionPrice) / splitRatio;
-        
         await tx.transaction.update({
           where: { id: t.id },
           data: {
-            quantity: newQty,
-            executionPrice: newPrice,
+            quantity: new Decimal(t.quantity).times(splitRatio),
+            executionPrice: new Decimal(t.executionPrice).div(splitRatio),
           }
         });
       }
