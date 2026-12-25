@@ -39,7 +39,7 @@ export function SummaryCards({ data }: SummaryCardsProps) {
       prefix: lifetimePositive ? "+" : "",
       icon: BarChart3,
       accent: lifetimePositive,
-      detail: "Lifetime P&L of all purchases",
+      detail: "Lifetime P&L as a share of purchases",
     },
     {
       label: "Holdings",

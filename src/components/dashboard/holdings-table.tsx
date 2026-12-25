@@ -20,6 +20,8 @@ function MissingBuyBadge() {
 }
 
 export function HoldingsTable({ holdings }: { holdings: HoldingRow[] }) {
+  // A row with 0 shares is there to show a missing purchase.
+  const open = holdings.filter((h) => h.shares > 0).length;
   return (
     <div className="overflow-hidden surface-card">
       <div className="flex items-center justify-between gap-3 border-b border-line-soft px-4 py-4 sm:px-6">
@@ -28,7 +30,7 @@ export function HoldingsTable({ holdings }: { holdings: HoldingRow[] }) {
           <h2 className="text-sm font-semibold text-fg-1">Holdings</h2>
         </div>
         <span className="shrink-0 rounded-md bg-layer-1 px-2.5 py-1 text-[11px] font-semibold tabular-nums text-fg-3">
-          {holdings.length} {holdings.length === 1 ? "position" : "positions"}
+          {open} {open === 1 ? "position" : "positions"}
         </span>
       </div>
 

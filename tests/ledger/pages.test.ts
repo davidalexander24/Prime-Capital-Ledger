@@ -72,10 +72,32 @@ describe("a US and an IDX holding in rupiah", () => {
 
   // 17,600,000 / 18,700,000 = 94.1%, with live prices and not the last closes.
   test("the allocation chart has the weights of the Portfolio page", async () => {
-    const weights = (await getPortfolioHoldings()).data!.holdings.map((h) => [h.ticker, Number(h.weight.toFixed(1))]);
-    const slices = (await getAnalyticsData()).data!.sectorAllocation.map((s) => [s.name, s.value]);
-    expect(slices).toEqual(weights);
-    expect(slices).toEqual([["TEST", 94.1], ["BBCA.JK", 5.9]]);
+    const weights = (await getPortfolioHoldings()).data!.holdings.map((h) => [h.ticker, h.weight]);
+    expect((await getAnalyticsData()).data!.sectorAllocation.map((s) => [s.name, s.value])).toEqual(weights);
+    expect(await text(AnalyticsPage)).toContain("TEST 94.1% BBCA 5.9%");
+    expect(await text(PortfolioPage)).toMatch(/TEST .* 94\.12% .*BBCA .* 5\.88%/);
+  });
+
+  // 20 more holdings of 1,000 rupiah each make 18,720,000. One of them is 0.005%
+  // of that, and the 16 that share the last slice are 0.09%.
+  test("holdings too small to see are still counted and add up", async () => {
+    for (let i = 10; i < 30; i++) {
+      closes(`TINY${i}.JK`, { "2026-07-06": 1000, "2026-07-07": 1000 });
+      trade("BUY", 1, `TINY${i}.JK`, 1000, "2026-07-06");
+    }
+    const analytics = await text(AnalyticsPage);
+    expect(analytics).toContain("22 holdings");
+    expect(analytics).toMatch(/TINY10 &lt;0\.1% .*Other \(16\) 0\.1%/);
+    expect(await text(PortfolioPage)).toContain("22 positions");
+  });
+
+  test("a ticker that was only sold is listed, but is not a position", async () => {
+    closes("KO", { "2026-07-06": 70, "2026-07-07": 70 });
+    trade("SELL", 5, "KO", 70, "2026-07-07");
+    const portfolio = await text(PortfolioPage);
+    expect(portfolio).toContain("2 positions");
+    expect(portfolio).toContain("KO Missing buy");
+    expect(await text(DashboardPage)).toContain("Holdings 2 Active positions");
   });
 
   test("the volume on the Transactions page uses the rate of each trade's day", async () => {

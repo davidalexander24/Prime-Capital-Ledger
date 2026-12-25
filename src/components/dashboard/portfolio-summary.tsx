@@ -58,6 +58,11 @@ export function PortfolioSummary({
             ({formatPercent(totalPnlPct, { signed: true })})
           </span>
         </div>
+        {rate !== null && (
+          <p className="mt-1 text-[11px] text-fg-4">
+            Includes the change in USD/IDR
+          </p>
+        )}
       </div>
     </div>
   );

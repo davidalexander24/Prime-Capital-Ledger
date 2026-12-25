@@ -19,7 +19,8 @@ export interface MonthlyReturn {
   cumulative: number;
 }
 
-// Share of portfolio value per ticker, largest first. The chart picks colors.
+// Share of portfolio value per ticker in percent, largest first. The chart
+// rounds it and picks colors.
 export interface SectorAllocation {
   name: string;
   value: number;
@@ -58,10 +59,10 @@ export async function getAnalyticsData(): Promise<ActionResponse<AnalyticsData>>
     }));
 
     // The same weights as on the Portfolio page.
-    const sectorAllocation: SectorAllocation[] = totals.holdings
-      .map((h) => ({ name: h.ticker, value: h.weight.times(100).toDecimalPlaces(1).toNumber() }))
-      // Holdings that round to 0.0% of the portfolio would only add "0%" rows.
-      .filter((item) => item.value > 0);
+    const sectorAllocation: SectorAllocation[] = totals.holdings.map((h) => ({
+      name: h.ticker,
+      value: h.weight.times(100).toNumber(),
+    }));
 
     const metrics: AnalyticsMetric[] = [
       {
@@ -92,7 +93,7 @@ export async function getAnalyticsData(): Promise<ActionResponse<AnalyticsData>>
         label: "Realized P&L",
         value: formatMoney(totals.realized.toNumber(), baseCurrency, { signed: true }),
         icon: "Wallet",
-        detail: "Locked-in gains",
+        detail: "From shares sold",
       },
     ];
 

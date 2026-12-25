@@ -24,6 +24,8 @@ interface AnalyticsChartsProps {
 const ALLOCATION_COLORS = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300"];
 const OTHER_COLOR = "oklch(0.45 0.01 262)";
 
+const share = (percent: number) => (percent < 0.05 ? "<0.1%" : formatPercent(percent, { digits: 1 }));
+
 const tooltipStyle = {
   background: "var(--raised)",
   border: "1px solid var(--line-strong)",
@@ -58,7 +60,7 @@ function allocationSlices(allocation: SectorAllocation[]) {
   }));
   const rest = allocation.slice(ALLOCATION_COLORS.length);
   if (rest.length === 0) return top;
-  const otherValue = Math.round(rest.reduce((sum, s) => sum + s.value, 0) * 10) / 10;
+  const otherValue = rest.reduce((sum, s) => sum + s.value, 0);
   return [
     ...top,
     { name: `Other (${rest.length})`, value: otherValue, color: OTHER_COLOR, isOther: true },
@@ -95,7 +97,7 @@ export function AnalyticsCharts({ monthlyReturns, sectorAllocation, metrics }: A
           <div className="flex items-start justify-between gap-4 border-b border-line-soft px-4 py-4 sm:px-6">
             <div>
               <h2 className="text-sm font-semibold text-fg-1">Monthly returns</h2>
-              <p className="mt-0.5 text-[12px] text-fg-4">What the holdings returned each month, without the money you added or took out</p>
+              <p className="mt-0.5 text-[12px] text-fg-4">What the holdings returned up to the last close, without the money you added or took out</p>
             </div>
             {hasReturns && (
               <div className="text-right">
@@ -183,7 +185,7 @@ export function AnalyticsCharts({ monthlyReturns, sectorAllocation, metrics }: A
                     <Tooltip
                       contentStyle={tooltipStyle}
                       itemStyle={{ color: "var(--fg-1)" }}
-                      formatter={(value, name) => [formatPercent(Number(value), { digits: 1 }), String(name).replace(".JK", "")]}
+                      formatter={(value, name) => [share(Number(value)), String(name).replace(".JK", "")]}
                     />
                   </PieChart>
                 </ResponsiveContainer>
@@ -196,7 +198,7 @@ export function AnalyticsCharts({ monthlyReturns, sectorAllocation, metrics }: A
                       {!s.isOther && <StockLogo ticker={s.name} size={18} />}
                       <span className="truncate text-[12px] font-medium text-fg-3">{s.name.replace(".JK", "")}</span>
                     </div>
-                    <span className="text-[12px] font-semibold tabular-nums text-fg-2">{formatPercent(s.value, { digits: 1 })}</span>
+                    <span className="text-[12px] font-semibold tabular-nums text-fg-2">{share(s.value)}</span>
                   </li>
                 ))}
               </ul>

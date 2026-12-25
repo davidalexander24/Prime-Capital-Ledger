@@ -15,7 +15,7 @@ export function TopTraded({ data }: TopTradedProps) {
           Daily Movers
         </h2>
         <p className="mt-0.5 text-[11px] text-fg-4">
-          Today&apos;s price change for your holdings
+          Price change of your holdings in the latest session
         </p>
       </div>
 
