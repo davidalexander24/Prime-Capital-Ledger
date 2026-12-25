@@ -14,6 +14,8 @@ Portfolio tracker and performance analytics for US and Indonesian (IDX) stocks, 
 
 *Valuation chart, importing a broker statement PDF with preview, updated holdings, and analytics. [▶ Watch full video (MP4)](docs/demo.mp4)*
 
+*The account in the video and the screenshots is made up. The prices are real.*
+
 ![Dashboard](docs/screenshots/dashboard.png)
 
 ---
