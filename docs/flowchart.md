@@ -86,14 +86,14 @@ flowchart TD
     UserReview -->|"Tidak"| Cancel([User batalkan])
     UserReview -->|"Ya"| Commit["Server Action: commitParsedTransactions(rows)"]
 
-    Commit --> Dedup{Cek duplikasi<br/>existing same userId+date+ticker+qty}
+    Commit --> Dedup{Cek duplikasi<br/>jumlah fill yang sama di ledger}
     Dedup -->|"Duplikat"| SkipRow[Skip baris]
     Dedup -->|"Baru"| UpsertAsset["UPSERT into assets<br/>by ticker"]
     UpsertAsset --> InsertTx["INSERT into transactions"]
     SkipRow --> NextRow{Masih ada baris?}
     InsertTx --> NextRow
     NextRow -->|"Ya"| Dedup
-    NextRow -->|"Tidak"| Recompute["Recompute daily_valuations<br/>untuk tanggal terdampak"]
+    NextRow -->|"Tidak"| Recompute["Halaman menghitung ulang<br/>posisi dan return dari ledger"]
 
     Recompute --> Success([Selesai - tampilkan jumlah imported & skipped])
 
@@ -114,7 +114,7 @@ flowchart TD
 - **Bulan dalam Bahasa Indonesia** (`Jan`, `Feb`, ..., `Des`) dipetakan ke index bulan JavaScript di awal file.
 - **Yahoo Finance lookup** untuk mendapatkan nama perusahaan dilakukan sekali per ticker dan di-cache via Redis agar tidak memukul rate limit.
 - **Deduplikasi** mencegah transaksi yang sama ter-import dua kali ketika user mengunggah laporan yang tumpang tindih periode.
-- Setelah commit selesai, **`daily_valuations`** untuk tanggal-tanggal yang terdampak dibangun ulang agar dashboard menampilkan nilai yang benar.
+- Setelah commit selesai tidak ada snapshot yang ditulis: setiap halaman menghitung ulang nilainya dari ledger, dan cache riwayat di Redis berganti karena kuncinya memuat isi semua transaksi.
 
 ---
 
@@ -123,6 +123,6 @@ flowchart TD
 | Flowchart | Tujuan | Tabel Tersentuh |
 |---|---|---|
 | **A. Authentication** | Mengamankan akses ke `/dashboard/*` | `users`, `accounts`, `sessions` |
-| **B. PDF Import** | Menambahkan transaksi dalam batch dari laporan broker | `assets`, `transactions`, `daily_valuations` |
+| **B. PDF Import** | Menambahkan transaksi dalam batch dari laporan broker | `assets`, `transactions` |
 
 Kedua flow ini adalah jalur kode yang paling cocok untuk didemonstrasikan di sesi presentasi karena menyentuh paling banyak tabel sekaligus dan menampilkan integrasi sistem eksternal (Google OAuth + Yahoo Finance + PDF parsing + Redis cache).

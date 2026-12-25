@@ -7,7 +7,7 @@ const features = [
   {
     title: "Multi-currency tracking",
     description:
-      "Hold IDR and USD positions side by side. Live FX conversion keeps every line in one base view.",
+      "Hold IDR and USD positions side by side. Totals are converted to the currency you pick.",
   },
   {
     title: "Brokerage PDF import",
@@ -17,17 +17,17 @@ const features = [
   {
     title: "Real-time P&L",
     description:
-      "Quotes refresh every fifteen minutes. Unrealised gains and cost basis update with each tick.",
+      "Quotes refresh every fifteen minutes. Unrealised gains move with them.",
   },
   {
     title: "Historical valuation",
     description:
-      "A clean timeline of your portfolio value. Replay every deposit, sell, and market move.",
+      "A clean timeline of your portfolio value. Replay every purchase, sale, and market move.",
   },
   {
     title: "Transaction ledger",
     description:
-      "Every fill, fee, and transfer in one immutable list. Filter, search, and audit without friction.",
+      "Every fill and fee in one list. Positions, cost, and returns are all computed from it.",
   },
   {
     title: "Secure authentication",

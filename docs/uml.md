@@ -59,10 +59,10 @@ flowchart LR
 | UC4 | Logout | Menghapus session dari `Session` table |
 | UC5 | View Dashboard | Ringkasan total value, P&L, valuation chart, top traded |
 | UC6 | View Portfolio Holdings | Tabel agregasi posisi berdasarkan transaksi |
-| UC7 | View Transaction Ledger | Daftar lengkap transaksi BUY/SELL/DEPOSIT/WITHDRAW |
+| UC7 | View Transaction Ledger | Daftar lengkap transaksi BUY/SELL |
 | UC8 | Log Manual Transaction | Form input transaksi dengan ticker search |
-| UC9 | Import PDF Statement | Upload laporan Ajaib / Stockbit, preview, commit |
-| UC10 | View Analytics | Return bulanan, alokasi sektor, metrik risiko |
+| UC9 | Import PDF Statement | Upload laporan Ajaib, preview, commit |
+| UC10 | View Analytics | Return bulanan, alokasi per saham, metrik risiko |
 | UC11 | View Account Settings | Profil, statistik transaksi, logout |
 
 > Relasi `<<includes>>` menunjukkan use case yang memerlukan use case lain sebagai bagian dari alurnya. Contoh: setiap kali user `Import PDF Statement` (UC9), sistem secara implisit melakukan operasi yang sama dengan `View Transaction Ledger` (UC7) karena data masuk ke tabel yang sama.
@@ -161,6 +161,6 @@ classDiagram
 
 - **`User`** adalah aggregate root untuk semua data milik pengguna; cascade delete diterapkan pada `Account` dan `Session`.
 - **`Asset`** bersifat global (master data), di-share antar user, tidak punya `userId`.
-- **`Transaction`** adalah entitas *append-only* (tidak memiliki `updatedAt`). Koreksi dilakukan dengan menambah transaksi baru, bukan mengubah baris lama → audit trail terjaga.
-- **`DailyValuation`** adalah snapshot yang dihasilkan oleh server (bukan input user), dibangun ulang setiap kali transaksi baru di-commit.
+- **`Transaction`** dapat diubah dan dihapus oleh pemiliknya. Posisi, modal, dan laba selalu dihitung ulang darinya (`src/lib/ledger.ts`).
+- **`DailyValuation`** ada di skema tetapi belum dipakai aplikasi: nilai masa lalu dihitung dari ledger dan disimpan sementara di Redis.
 - Enumerasi **`TransactionType`** disimpan di level PostgreSQL sebagai `ENUM`, bukan `string`, untuk integritas data.

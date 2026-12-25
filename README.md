@@ -6,7 +6,7 @@
 ![Prisma](https://img.shields.io/badge/Prisma-6-2D3748?style=for-the-badge&logo=prisma&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-Upstash-DC382D?style=for-the-badge&logo=redis&logoColor=white)
 
-Professional portfolio management and financial analytics platform for global equity markets.
+Portfolio tracker and performance analytics for US and Indonesian (IDX) stocks, in dollars or rupiah.
 
 ## **Live Site:** [primecapitaledger.site](https://primecapitaledger.site)
 
@@ -24,13 +24,14 @@ A full-stack Next.js app that lets investors track holdings across brokerages, i
 
 ### Technical Highlights
 
-- **`Decimal(19,4)` precision** for every monetary value, never `Float`, no rounding errors on financial math.
-- **Immutable transaction ledger** with `daily_valuations` snapshots, full audit trail, append-only design.
-- **Upstash Redis caching layer** for Yahoo Finance prices and USD↔IDR FX, stays under API rate limits, sub-100ms reads.
-- **Request-scoped data layer**, batched Redis `mget` reads dedupe the ledger query and price fetches within a single render.
-- **Memoized valuation timeline**, the day-by-day portfolio history is cached in Redis (keyed by a ledger signature) so it is not recomputed on every navigation.
-- **PDF parsing pipeline** for Ajaib and Stockbit broker statements, with deduplication on commit.
-- **End-to-end type safety** from Prisma schema through Server Actions to React 19 components.
+- **Numbers that can be checked.** Every figure follows a [written definition](#how-the-numbers-are-computed). Returns are time-weighted, so money put in or taken out is not performance.
+- **Exact decimals** from the database (`Decimal(19,4)` for money, `Decimal(19,9)` for shares) through one [pure module](src/lib/ledger.ts) that does all the portfolio arithmetic. Rounding happens when a number is shown.
+- **The ledger is the only source.** Positions, cost and profit are replayed from the trades and never stored on their own. Trades can be edited and deleted, and a stock split rewrites the older ones, so it is not an append-only ledger and keeps no history of changes.
+- **Upstash Redis caching layer** for Yahoo Finance prices and the USD/IDR rate. A failed request is never cached.
+- **Request-scoped data layer**, one ledger query, one replay and one batched Redis `mget` for quotes serve every part of a page.
+- **Memoized valuation timeline**, the day-by-day portfolio history is cached in Redis (keyed by a hash of every field of every trade) so it is not recomputed on every navigation.
+- **PDF parsing pipeline** for Ajaib statements, with deduplication on commit that keeps two identical fills apart.
+- **Type safety** from Prisma schema through Server Actions to React 19 components.
 
 ---
 
@@ -44,33 +45,34 @@ A full-stack Next.js app that lets investors track holdings across brokerages, i
 
 **Dashboard**
 - Summary cards: portfolio value (with cost basis), lifetime P&L (realized + unrealized), total return since inception, holdings count
-- Portfolio valuation chart over time (USD and IDR)
-- Top-traded / movers widget
+- Portfolio valuation chart over time, in the base currency (USD or IDR)
+- Daily movers among the current holdings
 - Recent transactions table
 
 **Portfolio**
-- Aggregated holdings table: lots, average cost, last price, market value, P&L ($), P&L (%), portfolio weight
-- Multi-currency display (USD / IDR) with live FX conversion
+- Aggregated holdings table: shares, average cost, last price, market value, P&L ($), P&L (%), portfolio weight
+- Each holding in the currency it trades in, totals and weights in the base currency
+- Without a live quote the last close is used, and a price that can't be loaded at all is said on the page
 
 **Transactions**
-- Immutable ledger covering `BUY`, `SELL`, `DEPOSIT`, `WITHDRAW`
-- Manual entry dialog with ticker search and validation
-- Source tagging for every record (manual vs. imported)
+- Ledger of purchases and sales, with edit and delete. The schema also knows `DEPOSIT` and `WITHDRAW`, but the app has no way to enter them and leaves them out of every number
+- Manual entry dialog with ticker search, checked on the server
+- Stock splits, applied to the trades before the split
 
 **Imports**
-- PDF parsing for Ajaib and Stockbit brokerage statements
+- PDF parsing for Ajaib daily transaction statements. A Stockbit parser is in the code, but the page does not offer it yet
 - Preview parsed rows before commit
 - Import history view
 - CSV bulk import is planned (not yet implemented)
 
 **Analytics**
-- Monthly returns chart
-- Sector allocation breakdown
+- Monthly returns chart with the compounded total
+- Allocation by holding (there is no sector data)
 - Headline metrics: Sharpe ratio, max drawdown, win rate, average return, realized P&L
 
 **Market data**
 - Live prices via Yahoo Finance
-- USD ↔ IDR exchange rates
+- USD/IDR exchange rate, live and per day
 - Upstash Redis caching to stay under API limits
 
 **Settings**
@@ -114,7 +116,7 @@ All of this happens twice, once in the currency of the share and once in base, w
 The market value is shares × price for every ticker, converted to base and added up. On a past day the price is the latest close dated on or before that day, and the rate is that day's. Today the price is the live quote, or the latest close if there is no quote. A ticker with no close yet is valued at the price of its latest trade counted by then, in replay order.
 
 - **Weight** = value of a holding in base / market value in base. The allocation chart shows the same number.
-- **The valuation chart** has one point per trading day and ends with today. The change above it covers the chosen period: (value at the end + sale proceeds in the period) - (value at the start + purchases in the period), and the percentage is that amount / (value at the start + purchases in the period). A period starts at the close of its first day. "ALL" starts before the first trade, where the value is 0, so it shows the lifetime profit and the total return.
+- **The valuation chart** has one point per trading day and ends with today. The change above it covers the chosen period: (value at the end + sale proceeds in the period) - (value at the start + purchases in the period), and the percentage is that amount / (value at the start + purchases in the period). A period starts at the last close on or before the day it is counted from: a week, one or three months or a year ago, or 31 December for "YTD". If the ledger is younger than that, and for "ALL", it starts before the first trade, where the value is 0, so it shows the lifetime profit and the total return.
 
 ### Trading days and returns
 
@@ -165,7 +167,6 @@ Cumulative return: 1.10 × 1.10 × 0.97727 = +18.25%. Max drawdown: 2.27%. Avera
 | Framework | Next.js 16 (App Router) |
 | Language | TypeScript 5 (strict) |
 | UI | React 19, Tailwind CSS v4, shadcn/ui, Radix primitives, lucide-react |
-| Forms | react-hook-form + Zod |
 | Charts | Recharts 3 |
 | ORM | Prisma 6 |
 | Database | PostgreSQL (Neon serverless) |
@@ -173,7 +174,7 @@ Cumulative return: 1.10 × 1.10 × 0.97727 = +18.25%. Max drawdown: 2.27%. Avera
 | Cache | Upstash Redis |
 | Market data | yahoo-finance2 |
 | PDF parsing | unpdf |
-| Dates | date-fns |
+| Tests | Vitest |
 
 ---
 
@@ -187,7 +188,7 @@ Cumulative return: 1.10 × 1.10 × 0.97727 = +18.25%. Max drawdown: 2.27%. Avera
     </td>
     <td width="50%">
       <img src="docs/screenshots/transactions.png" width="100%" />
-      <br/><b>Transactions</b> - buy/sell/deposit/withdraw ledger
+      <br/><b>Transactions</b> - buy and sell ledger
     </td>
   </tr>
   <tr>
@@ -284,6 +285,8 @@ Open http://localhost:3000 and sign in.
 | `npm run lint` | Run ESLint |
 | `npm test` | Run the tests (Vitest, no database needed) |
 
+GitHub Actions runs the typecheck, lint, tests and build for every pull request and every push to `main` and `dev`.
+
 ---
 
 ## Project Structure
@@ -318,11 +321,15 @@ prime-capital-ledger/
 │   │   ├── prisma.ts                # Prisma client singleton
 │   │   ├── redis.ts                 # Upstash client
 │   │   ├── marketData.ts            # Yahoo Finance + FX, Redis caching + batched reads
-│   │   ├── requestData.ts           # Request-scoped data layer (React cache dedup)
-│   │   ├── timeline.ts              # Portfolio valuation timeline, memoized in Redis
+│   │   ├── ledger.ts                # Every calculation: replay, values, returns (pure, exact decimals)
+│   │   ├── requestData.ts           # Request-scoped data layer (React cache dedup), the replayed ledger
+│   │   ├── portfolio.ts             # What the portfolio is worth now
+│   │   ├── timeline.ts              # Valuation and returns per trading day, memoized in Redis
+│   │   ├── period.ts                # Periods of the valuation chart
 │   │   ├── types.ts                 # Shared TypeScript types
 │   │   └── utils.ts                 # `cn`, formatters
 │   └── assets/                      # Static images (logo)
+├── tests/                           # Vitest, with the database, Redis and Yahoo stubbed
 ├── public/                          # Public static assets
 ├── next.config.ts
 ├── prisma.config.ts
@@ -353,9 +360,9 @@ The schema has no `@@map`, so table names match the model names.
 | `Session` | `Session` | NextAuth sessions |
 | `VerificationToken` | `VerificationToken` | NextAuth email verification |
 | `Asset` | `Asset` | Master security data (ticker, company, currency) |
-| `Transaction` | `Transaction` | Immutable buy/sell/deposit/withdraw ledger |
+| `Transaction` | `Transaction` | The ledger: purchases and sales |
 | `ImportSession` | `ImportSession` | Batch metadata for imported statements |
-| `DailyValuation` | `DailyValuation` | End-of-day portfolio snapshots (USD + IDR) |
+| `DailyValuation` | `DailyValuation` | Not used by the app: past values are computed from the ledger. Only the seed fills it |
 
 **Enum** - `TransactionType`: `BUY`, `SELL`, `DEPOSIT`, `WITHDRAW`.
 
@@ -381,7 +388,8 @@ npx prisma validate                      # Validate schema
 - Server Components by default. Add `"use client"` only when you need browser APIs, hooks, or event handlers.
 - Absolute imports via the `@/` alias.
 - Use `cn()` from `@/lib/utils` for conditional Tailwind classes; reference semantic design tokens from `globals.css` rather than hardcoding colors.
-- All monetary values use Prisma `Decimal`, never `Float`. Always pair a value with its currency. Use `date-fns` for date math.
+- Money and shares are `Decimal` in the database and in `src/lib/ledger.ts`, and become a `number` only to be shown. Always pair a value with its currency.
+- A new number starts with its definition in this file and a test with the answer worked out by hand.
 
 **Adding a UI component.** This project uses [shadcn/ui](https://ui.shadcn.com/) - components are copied into the codebase, not imported from a package. Run `npx shadcn@latest init` once to regenerate `components.json`, then:
 
