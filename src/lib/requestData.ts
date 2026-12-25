@@ -13,9 +13,10 @@ import { getHistoricalPrices, getUsdIdrRate } from "@/lib/marketData";
 // Used only when neither a live rate nor any past one can be loaded.
 const FALLBACK_USD_IDR = 16000;
 
-// Prices are asked for from some days before the first trade, so that a trade
-// on a weekend or a holiday finds the close before it.
-const LOOKBACK_DAYS = 10;
+// Prices are asked for from a month before the first trade, so that a trade on
+// a weekend or a holiday finds the close before it. The Indonesian exchange has
+// closed for 11 days in a row (28 March to 7 April 2025).
+const LOOKBACK_DAYS = 30;
 
 export function historyStart(firstTrade: string): string {
   const day = firstTrade > FIRST_TRADE_DAY ? addDays(firstTrade, -LOOKBACK_DAYS) : FIRST_TRADE_DAY;

@@ -295,6 +295,18 @@ describe("f. a failed request is not a price of 0", () => {
   });
 });
 
+// Found by the random ledgers in tests/oracle. The exchange in Jakarta was
+// closed from 28 March to 7 April 2025, so the close of 27 March is the latest
+// one on the 7th: 100 shares are worth 900,000, not the 1,000,000 paid.
+test("after a holiday of 11 days the close before it still counts", async () => {
+  resetLedger("IDR");
+  now("2025-04-08T06:00:00Z");
+  closes("BBCA.JK", { "2025-03-27": 9000 });
+  quote("BBCA.JK", 0);
+  trade("BUY", 100, "BBCA.JK", 10000, "2025-04-07");
+  expect((await portfolio()).totalMarketValue).toBe(900_000);
+});
+
 describe("g. dollars and rupiah are never added", () => {
   // At 16,000 the US holding is worth 16,000,000 and the IDX one 1,000,000,
   // so the weights are 16 / 17 = 94.12% and 1 / 17 = 5.88%.
