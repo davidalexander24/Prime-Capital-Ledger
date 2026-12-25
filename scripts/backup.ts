@@ -1,0 +1,57 @@
+import 'dotenv/config';
+import { execFileSync } from 'node:child_process';
+import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+
+// npm run db:backup [file]
+// Copies the whole database into one file with pg_dump, by default in the home folder. The file holds emails and
+// password hashes, so it doesn't belong in this repository. Into an empty database it goes back with
+// pg_restore --no-owner --dbname <address> <file>
+
+function main() {
+    const address = process.env.DIRECT_URL || process.env.DATABASE_URL;
+    if (!address) throw new Error('Neither DIRECT_URL nor DATABASE_URL is set.');
+    const url = new URL(address);
+    if (url.hostname.includes('-pooler')) {
+        throw new Error('This is the pooled address, and pg_dump needs the direct one. In Neon it is the same without "-pooler". Put it into DIRECT_URL.');
+    }
+
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
+    const file = resolve(process.argv[2] ?? join(homedir(), `prime-capital-ledger-${stamp}.dump`));
+
+    // In variables, because pg_dump refuses an address with Prisma's own parameters such as "?schema=public",
+    // and because other programs can read a command line.
+    const env = {
+        ...process.env,
+        PGHOST: url.hostname,
+        PGPORT: url.port || '5432',
+        PGUSER: decodeURIComponent(url.username),
+        PGPASSWORD: decodeURIComponent(url.password),
+        PGDATABASE: decodeURIComponent(url.pathname.slice(1)),
+        PGSSLMODE: url.searchParams.get('sslmode') ?? 'prefer',
+    };
+
+    console.log(`Copying ${env.PGDATABASE} from ${env.PGHOST} ...`);
+    execFileSync(process.env.PG_DUMP ?? 'pg_dump', ['--format=custom', '--no-owner', '--no-privileges', `--file=${file}`], {
+        env,
+        stdio: 'inherit',
+    });
+    // Reads the file back. It fails if the file is cut off or not a backup.
+    const tables = execFileSync(process.env.PG_RESTORE ?? 'pg_restore', ['--list', file], { encoding: 'utf8' })
+        .split('\n')
+        .filter((line) => line.includes(' TABLE DATA ')).length;
+    console.log(`Saved ${tables} tables in ${file} (${Math.ceil(statSync(file).size / 1024)} KB).`);
+}
+
+try {
+    main();
+} catch (error) {
+    const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
+    console.error(
+        missing
+            ? "pg_dump wasn't found. It comes with PostgreSQL and has to be on the PATH, in a version not older than the server's."
+            : `No backup: ${(error as Error).message}`
+    );
+    process.exit(1);
+}
