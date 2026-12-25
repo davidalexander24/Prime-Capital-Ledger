@@ -84,13 +84,13 @@ A full-stack Next.js app that lets investors track holdings across brokerages, i
 
 ## How the numbers are computed
 
-Two people who follow this section and never talk should get the same numbers. `tests/ledger` holds small ledgers worked out by hand from it. `tests/oracle` holds a second calculation, slow and written from this section alone, and compares it with the app on thousands of random ledgers: money to the cent, returns to nine decimals.
+Two people who follow this section and never talk should get the same numbers. `tests/ledger` holds small ledgers worked out by hand from it. `tests/oracle` holds a second calculation, slow and written from this section alone, and compares it with the app on random ledgers, 1,700 in every test run: money to the cent, returns to nine decimals.
 
 ### What goes in
 
 - **Trades.** Every `BUY` and `SELL` with its ticker, quantity `q`, price `p`, fee `f` and date. The app keeps no cash account, so `DEPOSIT` and `WITHDRAW` rows count nowhere. Trades dated after today are left out until their date comes. Today is the calendar date in Jakarta.
 - **Closes.** Yahoo's daily `close`, not `adjclose`. Yahoo adjusts `close` for splits but not for dividends, so all returns are price returns, without dividends. A split has to be entered on the Portfolio page, which rewrites the older trades to match. The date of a close is the date at the exchange. A close counts from the next day on (UTC), so a price from an open session never enters the history. A missing or empty close is no close, never a price of 0. Closes are read from 30 days before the first trade of the ticker, and rates from 30 days before the first trade that has to be converted. That covers the longest holidays (the Indonesian exchange closed for 11 days in a row in 2025). A close older than that is no close: the price of the trade says more.
-- **USD/IDR rate.** Yahoo's daily close of `USDIDR=X`, dated in London. The rate of a day is the latest one dated on or before it, or the earliest one there is if none is that old. The rate of today is the live one.
+- **USD/IDR rate.** Yahoo's daily close of `USDIDR=X`, dated in London. The rate of a day is the latest one dated on or before it, or the earliest one there is if none is that old. The rate of today is the live one, or the latest close if there is no live one. If Yahoo has neither, 16,000 is used and the page says that the rate is missing.
 
 US tickers trade in dollars and `.JK` tickers in rupiah. The **base currency** is the one the user picked. "In base" means dollars times the rate, or rupiah divided by it.
 
@@ -116,6 +116,7 @@ All of this happens twice, once in the currency of the share and once in base, w
 The market value is shares × price for every ticker, converted to base and added up. On a past day the price is the latest close dated on or before that day, and the rate is that day's. Today the price is the live quote, or the latest close if there is no quote. A ticker with no close yet is valued at the price of its latest trade counted by then, in replay order.
 
 - **Weight** = value of a holding in base / market value in base. The allocation chart shows the same number.
+- **Total volume** on the Transactions page = all purchases with fees + all sale proceeds after fees, in base. It adds up the whole table, so a sale of more than was held counts in full.
 - **The valuation chart** has one point per trading day and ends with today. The change above it covers the chosen period: (value at the end + sale proceeds in the period) - (value at the start + purchases in the period), and the percentage is that amount / (value at the start + purchases in the period). A period starts at the last close on or before the day it is counted from: a week, one or three months or a year ago, or 31 December for "YTD". If the ledger is younger than that, and for "ALL", it starts before the first trade, where the value is 0, so it shows the lifetime profit and the total return.
 
 ### Trading days and returns
@@ -137,11 +138,13 @@ Taking the sales off the opening value instead looks similar and is wrong: selli
 - **Month** = the day returns of a calendar month multiplied together, `(1 + r1) × (1 + r2) × ... - 1`. A month without a trading day has no return and counts in no average.
 - **Cumulative return** = all day returns multiplied together. This is the time-weighted return: it answers how the holdings did, while total return answers how the money did. The two differ whenever money was added along the way.
 - **Max drawdown** = the largest fall of the cumulative return's growth factor from an earlier peak, as a part of that peak. The factor starts at 1 before the first trade, so a loss on the first day counts.
-- **Sharpe ratio** = mean day return / standard deviation × √252. The standard deviation is the one of a sample (divided by n - 1), the risk-free rate is 0, and only trading days are in it. With fewer than two trading days, or a standard deviation that is 0 to nine decimals, it is 0.
+- **Sharpe ratio** = mean day return / standard deviation × √252. The standard deviation is the one of a sample (divided by n - 1), the risk-free rate is 0, and only trading days are in it. A ledger with shares on both exchanges has about 260 trading days a year instead of 252, because their holidays differ, so its ratio comes out about 1.5% low. With fewer than two trading days, or a standard deviation that is 0 to nine decimals, it is 0.
 - **Win rate** = months with a return above 0 (to nine decimals) / months with a return.
 - **Average return** = the plain mean of the months with a return.
 
-Calculations use exact decimals. Rounding happens once, when a number is shown.
+The Analytics page ends with the last close. The dashboard and the Portfolio page use today's live prices, so they can move while Analytics stands still.
+
+Calculations use exact decimals. Rounding happens once, when a number is shown, and halves go up.
 
 ### Example
 

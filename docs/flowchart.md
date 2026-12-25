@@ -110,9 +110,9 @@ flowchart TD
 ### Catatan Implementasi
 
 - Server Action utama: `src/app/actions/import.ts` - fungsi `parsePdfTransactions()` dan `commitParsedTransactions()`.
-- Library parsing: **`pdf-parse`** untuk mengekstrak text mentah, kemudian regex spesifik per broker (Ajaib vs Stockbit) untuk membaca baris transaksi.
+- Library parsing: **`unpdf`** untuk mengekstrak text mentah, kemudian regex spesifik per broker (Ajaib vs Stockbit) untuk membaca baris transaksi.
 - **Bulan dalam Bahasa Indonesia** (`Jan`, `Feb`, ..., `Des`) dipetakan ke index bulan JavaScript di awal file.
-- **Yahoo Finance lookup** untuk mendapatkan nama perusahaan dilakukan sekali per ticker dan di-cache via Redis agar tidak memukul rate limit.
+- **Yahoo Finance lookup** untuk mendapatkan nama perusahaan dilakukan sekali per ticker dalam satu import agar tidak memukul rate limit.
 - **Deduplikasi** mencegah transaksi yang sama ter-import dua kali ketika user mengunggah laporan yang tumpang tindih periode.
 - Setelah commit selesai tidak ada snapshot yang ditulis: setiap halaman menghitung ulang nilainya dari ledger, dan cache riwayat di Redis berganti karena kuncinya memuat isi semua transaksi.
 
