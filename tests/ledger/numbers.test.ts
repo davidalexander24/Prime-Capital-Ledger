@@ -392,7 +392,7 @@ describe("j. a trade has a possible date", () => {
     closes("TEST", { "2026-07-06": 100, "2026-07-07": 100 });
   });
 
-  test.each(["0100-01-01", "1969-12-31", "2026-07-09", "2099-01-01"])("%s is refused in the form", async (date) => {
+  test.each(["0100-01-01", "1969-12-31", "2026-07-09", "2099-01-01", "+020226-07-06"])("%s is refused in the form", async (date) => {
     const { success } = await createManualTransaction(manual(date));
     expect({ success, stored: storedTrades() }).toEqual({ success: false, stored: 0 });
   });
@@ -419,10 +419,20 @@ describe("j. a trade has a possible date", () => {
     expect((await buildPortfolioTimeline(USER)).valuationSeries.length).toBeLessThan(5);
   });
 
-  test("a trade dated next year is not a holding yet", async () => {
+  // Worth 2 x 100 on Tuesday and bought for 100 + 50: +33.33%.
+  test("and it still counts everywhere, as the oldest trade", async () => {
     trade("BUY", 1, "TEST", 100, "2026-07-06");
-    trade("BUY", 5, "TEST", 100, "2027-06-01");
+    trade("BUY", 1, "TEST", 50, "0100-01-01");
+    expect((await analytics()).cumulative).toBe(33.33);
+    expect(await portfolio()).toMatchObject({ totalMarketValue: 200, totalCostBasis: 150, lifetimePnl: 50 });
+  });
+
+  // As text "+020226-07-06" comes before "2026-07-08".
+  test.each(["2027-06-01", "+020226-07-06"])("a trade dated %s is not a holding yet", async (date) => {
+    trade("BUY", 1, "TEST", 100, "2026-07-06");
+    trade("BUY", 5, "TEST", 100, date);
     expect((await portfolio()).holdings[0].shares).toBe(1);
+    expect((await pointOn("2026-07-07")).totalMarketValue).toBe(100);
   });
 });
 

@@ -73,8 +73,10 @@ export const getReplayedLedger = cache(async (userId: string): Promise<ReplayedL
     getCachedUsdIdrRate(),
   ]);
   const today = todayInJakarta();
+  // Compared as dates: as text, a year of five digits ("+020226-07-06") comes
+  // before today, and the form used to accept one.
   const trades: Trade[] = transactions.flatMap((t) =>
-    t.asset && dayOf(t.date) <= today
+    t.asset && t.date.getTime() <= Date.parse(today)
       ? [
           {
             id: t.id,
