@@ -16,7 +16,7 @@
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
-    "@auth/prisma-adapter": "^2.11.2",
+    "@auth/prisma-adapter": "^2.11.3",
     "@hookform/resolvers": "^5.2.2",
     "@prisma/client": "^6.19.3",
     "@upstash/redis": "^1.38.0",
@@ -26,8 +26,8 @@
     "date-fns": "^4.1.0",
     "framer-motion": "^12.38.0",
     "lucide-react": "^1.14.0",
-    "next": "16.2.6",
-    "next-auth": "^4.24.14",
+    "next": "^16.5.3",
+    "next-auth": "^4.24.15",
     "ogl": "^1.0.11",
     "radix-ui": "^1.4.3",
     "react": "19.2.4",
@@ -48,7 +48,7 @@
     "@types/react-dom": "^19",
     "dotenv": "^17.4.2",
     "eslint": "^9",
-    "eslint-config-next": "16.2.6",
+    "eslint-config-next": "^16.5.3",
     "jsdom": "^26.1.0",
     "prisma": "^6.19.3",
     "tailwindcss": "^4",
