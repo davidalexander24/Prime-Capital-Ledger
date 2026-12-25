@@ -76,8 +76,8 @@ ALTER TABLE "Correction" ADD CONSTRAINT "Correction_replacement_check"
 
 -- Refuses every change. The one exception is a row that goes together with its whole account, and only
 -- when erase_account() below asked for it. "User" is written with its schema, so that a temporary table
--- of that name can't stand in for it.
-CREATE FUNCTION "refuse_ledger_change"() RETURNS trigger LANGUAGE plpgsql AS $$
+-- of that name can't stand in for it, and the search_path does the same for "=" and current_setting().
+CREATE FUNCTION "refuse_ledger_change"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
         IF current_setting('ledger.erase_account', true) = OLD."userId"
@@ -104,7 +104,7 @@ CREATE TRIGGER "keep_ticker" BEFORE UPDATE OF "ticker" ON "Asset" FOR EACH ROW
 
 -- Erases one account with everything in it, and says how many trades that were:
 --   SELECT erase_account("id") FROM "User" WHERE "email" = '...';
-CREATE FUNCTION "erase_account"(account text) RETURNS integer LANGUAGE plpgsql AS $$
+CREATE FUNCTION "erase_account"(account text) RETURNS integer LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 DECLARE trades integer;
 BEGIN
     -- Waits for a write of this account that is still running.

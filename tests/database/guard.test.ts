@@ -140,6 +140,25 @@ describe.skipIf(!serverUrl)("the ledger tables", () => {
     )
   );
 
+  // Whoever may make a schema could put another "=" and another current_setting() in front of the real ones, with
+  // which every row looks like one of an account that is being erased.
+  test("refuse a DELETE with an operator and a function of one's own", () =>
+    refused(() =>
+      prisma.$transaction(async (tx) => {
+        for (const statement of [
+          `CREATE SCHEMA "mine"`,
+          `CREATE FUNCTION "mine"."current_setting"(text, boolean) RETURNS text LANGUAGE sql AS $$ SELECT 'erase' $$`,
+          `CREATE FUNCTION "mine"."equal"(text, text) RETURNS boolean LANGUAGE sql
+             AS $$ SELECT $1 OPERATOR(pg_catalog.=) 'DELETE' OR $1 OPERATOR(pg_catalog.=) 'erase' $$`,
+          `CREATE OPERATOR "mine".= (LEFTARG = text, RIGHTARG = text, FUNCTION = "mine"."equal")`,
+          `SET LOCAL search_path = "mine", pg_catalog`,
+          `DELETE FROM "public"."Transaction" WHERE "id" OPERATOR(pg_catalog.=) 'ann-2'`,
+        ])
+          await tx.$executeRawUnsafe(statement);
+      })
+    )
+  );
+
   test("erase_account erases one account with everything in it, and nothing of another", async () => {
     const [{ trades }] = await prisma.$queryRaw<[{ trades: number }]>`
       SELECT erase_account("id") AS trades FROM "User" WHERE "email" = 'ann@example.com'`;
