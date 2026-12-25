@@ -42,6 +42,7 @@ export const notice = cva("flex items-center gap-2 rounded-lg px-3 py-2 text-[12
     tone: {
       success: "bg-gain-wash text-gain",
       error: "bg-loss-wash text-loss",
+      warning: "border border-line-strong bg-layer-1 text-fg-2",
     },
   },
 });

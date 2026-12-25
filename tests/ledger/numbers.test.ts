@@ -112,7 +112,7 @@ describe("the simplest ledger", () => {
   });
 });
 
-test.fails("the example in the README", async () => {
+test("the example in the README", async () => {
   now("2026-07-09T06:00:00Z");
   closes("TEST", { "2026-07-06": 110, "2026-07-07": 121, "2026-07-08": 110 });
   trade("BUY", 10, "TEST", 100, "2026-07-06");
@@ -129,7 +129,7 @@ test.fails("the example in the README", async () => {
 });
 
 describe("a. money put in or taken out is not performance", () => {
-  test.fails("a price that never moves gives 0% return, 0 Sharpe and 0% drawdown, whatever is bought and sold", async () => {
+  test("a price that never moves gives 0% return, 0 Sharpe and 0% drawdown, whatever is bought and sold", async () => {
     now("2026-10-31T06:00:00Z");
     closes("TEST", weekdays("2026-07-06", "2026-10-30", 100));
     trade("BUY", 10, "TEST", 100, "2026-07-06");
@@ -145,7 +145,7 @@ describe("a. money put in or taken out is not performance", () => {
   });
 
   // Tuesday 1,100 / 1,000 = +10%. Wednesday 2,200 / (1,100 + 1,100 bought) = 0%.
-  test.fails("a purchase after a 10% rise leaves the return at 10%", async () => {
+  test("a purchase after a 10% rise leaves the return at 10%", async () => {
     now("2026-07-09T06:00:00Z");
     closes("TEST", { "2026-07-06": 100, "2026-07-07": 110, "2026-07-08": 110 });
     trade("BUY", 10, "TEST", 100, "2026-07-06");
@@ -154,7 +154,7 @@ describe("a. money put in or taken out is not performance", () => {
   });
 
   // Tuesday (110 left + 990 received) / 1,000 = +10%.
-  test.fails("selling 90% of a position that rose 10% gives 10%", async () => {
+  test("selling 90% of a position that rose 10% gives 10%", async () => {
     now("2026-07-08T06:00:00Z");
     closes("TEST", { "2026-07-06": 100, "2026-07-07": 110 });
     trade("BUY", 10, "TEST", 100, "2026-07-06");
@@ -164,7 +164,7 @@ describe("a. money put in or taken out is not performance", () => {
   });
 
   // Paid 10 x 99 + 10 fee = 1,000, worth 800 at the close: 20% below the start.
-  test.fails("a loss on the day of the purchase counts, fee included", async () => {
+  test("a loss on the day of the purchase counts, fee included", async () => {
     now("2026-07-07T06:00:00Z");
     closes("TEST", { "2026-07-06": 80 });
     trade("BUY", 10, "TEST", 99, "2026-07-06", 10);
@@ -176,7 +176,7 @@ describe("a. money put in or taken out is not performance", () => {
 describe("b. a weekend is not two trading days", () => {
   // Thursday 0%, Friday +1%, Monday +2%: mean 1%, standard deviation 1%,
   // so Sharpe is the square root of 252 = 15.87.
-  test.fails("three trading days of 0%, 1% and 2% give a Sharpe ratio of 15.87", async () => {
+  test("three trading days of 0%, 1% and 2% give a Sharpe ratio of 15.87", async () => {
     now("2026-07-14T06:00:00Z");
     closes("TEST", { "2026-07-09": 100, "2026-07-10": 101, "2026-07-13": 103.02 });
     trade("BUY", 10, "TEST", 100, "2026-07-09");
@@ -193,7 +193,7 @@ describe("c. months are multiplied, and nothing falls between them", () => {
     trade("BUY", 10, "TEST", 100, "2026-08-31");
   });
 
-  test.fails("0%, 21% and 10% make 1.21 x 1.10 = 33.1%", async () => {
+  test("0%, 21% and 10% make 1.21 x 1.10 = 33.1%", async () => {
     const { months } = await analytics();
     expect(months.map((m) => [m.month, m.monthly, m.cumulative])).toEqual([
       ["Aug 26", 0, 0],
@@ -202,7 +202,7 @@ describe("c. months are multiplied, and nothing falls between them", () => {
     ]);
   });
 
-  test.fails("2 of the 3 months gained, and the average month is 31 / 3 = 10.33%", async () => {
+  test("2 of the 3 months gained, and the average month is 31 / 3 = 10.33%", async () => {
     const { winRate, average } = await analytics();
     expect({ winRate, average }).toEqual({ winRate: "66.7%", average: "10.33%" });
   });
@@ -215,14 +215,14 @@ describe("d. trades of one day replay in the order they were entered", () => {
   });
 
   // 10 x 110 - 10 x 100 = 100. The database hands back the sale first.
-  test.fails("buying 10 at 100 and selling them at 110 earns 100 and leaves nothing", async () => {
+  test("buying 10 at 100 and selling them at 110 earns 100 and leaves nothing", async () => {
     trade("BUY", 10, "TEST", 100, "2026-07-06");
     trade("SELL", 10, "TEST", 110, "2026-07-06");
     const { holdings, realizedByCurrency } = await portfolio();
     expect({ realized: realizedByCurrency.USD, open: holdings.map((h) => h.shares) }).toEqual({ realized: 100, open: [] });
   });
 
-  test.fails("the valuation history agrees", async () => {
+  test("the valuation history agrees", async () => {
     trade("BUY", 10, "TEST", 100, "2026-07-06");
     trade("SELL", 10, "TEST", 110, "2026-07-06");
     const { finalHoldings, realizedByCurrency } = await buildPortfolioTimeline(USER);
@@ -240,14 +240,14 @@ describe("d. trades of one day replay in the order they were entered", () => {
 
   // Average cost after the purchase (1,000 + 2,000) / 20 = 150, so the sale
   // earns 10 x (200 - 150) = 500. The other order would earn 1,000.
-  test.fails("the rows of one statement keep the order of the statement", async () => {
+  test("the rows of one statement keep the order of the statement", async () => {
     trade("BUY", 10, "TEST", 100, "2026-07-06");
     await commitParsedTransactions([row("BUY", 10, 200, "2026-07-07"), row("SELL", 10, 200, "2026-07-07")], "statement.pdf");
     expect((await portfolio()).realizedByCurrency.USD).toBe(500);
   });
 
   // 15 are sold but only 10 were ever bought: 10 x 110 - 10 x 100 = 100.
-  test.fails("shares that were never bought earn nothing", async () => {
+  test("shares that were never bought earn nothing", async () => {
     trade("BUY", 10, "TEST", 100, "2026-07-06");
     trade("SELL", 15, "TEST", 110, "2026-07-07");
     expect((await portfolio()).realizedByCurrency.USD).toBe(100);
@@ -264,12 +264,12 @@ describe("e. an edited trade shows at once", () => {
     await buildPortfolioTimeline(USER);
   });
 
-  test.fails("a fee changed from 0 to 250 makes the cost 1,250", async () => {
+  test("a fee changed from 0 to 250 makes the cost 1,250", async () => {
     edit(first, { fee: 250 });
     expect((await pointOn("2026-07-07")).totalCostBasis).toBe(1250);
   });
 
-  test.fails("a ticker changed from TEST to OTHER is valued at 10 x 5 = 50", async () => {
+  test("a ticker changed from TEST to OTHER is valued at 10 x 5 = 50", async () => {
     edit(first, { ticker: "OTHER" });
     expect((await pointOn("2026-07-07")).totalMarketValue).toBe(50);
   });
@@ -282,14 +282,14 @@ describe("f. a failed request is not a price of 0", () => {
     trade("BUY", 10, "TEST", 100, "2026-07-06");
   });
 
-  test.fails("after one failed load the next one shows 10 x 110 = 1,100", async () => {
+  test("after one failed load the next one shows 10 x 110 = 1,100", async () => {
     breakYahoo("TEST");
     await buildPortfolioTimeline(USER);
     repairYahoo();
     expect((await pointOn("2026-07-07")).totalMarketValue).toBe(1100);
   });
 
-  test.fails("without a live quote the last close stands in: 1,100 and a gain of 100, not a loss of 1,000", async () => {
+  test("without a live quote the last close stands in: 1,100 and a gain of 100, not a loss of 1,000", async () => {
     await buildPortfolioTimeline(USER);
     breakYahoo("TEST");
     const [holding] = (await portfolio()).holdings;
@@ -310,7 +310,7 @@ describe("g. dollars and rupiah are never added", () => {
     trade("BUY", 100, "BBCA.JK", 10000, "2026-07-06");
   });
 
-  test.fails("weights are shares of the converted total", async () => {
+  test("weights are shares of the converted total", async () => {
     const { holdings } = await portfolio();
     expect(holdings.map((h) => [h.ticker, h.weight.toFixed(2)])).toEqual([
       ["TEST", "94.12"],
@@ -318,7 +318,7 @@ describe("g. dollars and rupiah are never added", () => {
     ]);
   });
 
-  test.fails("the total is 17,000,000 rupiah", async () => {
+  test("the total is 17,000,000 rupiah", async () => {
     expect((await portfolio()).totalMarketValue).toBe(17_000_000);
   });
 });
@@ -350,17 +350,17 @@ describe("i. the past keeps its own exchange rate and its own price", () => {
       trade("BUY", 1, "TEST", 100, "2026-07-06");
     });
 
-    test.fails("each day is valued at that day's rate", async () => {
+    test("each day is valued at that day's rate", async () => {
       const { valuationSeries } = await buildPortfolioTimeline(USER);
       const value = (date: string) => valuationSeries.find((p) => p.date === date)?.totalMarketValue;
       expect(["2026-07-06", "2026-07-07", "2026-07-08"].map(value)).toEqual([1_500_000, 1_600_000, 1_650_000]);
     });
 
-    test.fails("the return includes the currency: 1,650,000 / 1,500,000 = +10%", async () => {
+    test("the return includes the currency: 1,650,000 / 1,500,000 = +10%", async () => {
       expect((await analytics()).cumulative).toBe(10);
     });
 
-    test.fails("the cost stays the 1,500,000 that was paid, so the gain is 150,000", async () => {
+    test("the cost stays the 1,500,000 that was paid, so the gain is 150,000", async () => {
       const { totalCostBasis, totalPnl } = await portfolio();
       expect({ totalCostBasis, totalPnl }).toEqual({ totalCostBasis: 1_500_000, totalPnl: 150_000 });
     });
@@ -368,7 +368,7 @@ describe("i. the past keeps its own exchange rate and its own price", () => {
 
   // A dividend paid later lowers every earlier adjclose, here by 2%. The close
   // that day was 100, and 10 shares were worth 1,000.
-  test.fails("a later dividend does not lower what the shares were worth", async () => {
+  test("a later dividend does not lower what the shares were worth", async () => {
     now("2026-07-08T06:00:00Z");
     closes("TEST", { "2026-07-06": 100, "2026-07-07": 100 }, 0.98);
     trade("BUY", 10, "TEST", 100, "2026-07-06");
@@ -404,12 +404,12 @@ describe("j. a trade has a possible date", () => {
     expect({ success, stored: storedTrades() }).toEqual({ success: false, stored: 0 });
   });
 
-  test.fails("one that is already stored costs nothing: a point per trading day, not 703,000", { timeout: 60_000 }, async () => {
+  test("one that is already stored costs nothing: a point per trading day, not 703,000", { timeout: 60_000 }, async () => {
     trade("BUY", 1, "TEST", 100, "0100-01-01");
     expect((await buildPortfolioTimeline(USER)).valuationSeries.length).toBeLessThan(5);
   });
 
-  test.fails("a trade dated next year is not a holding yet", async () => {
+  test("a trade dated next year is not a holding yet", async () => {
     trade("BUY", 1, "TEST", 100, "2026-07-06");
     trade("BUY", 5, "TEST", 100, "2027-06-01");
     expect((await portfolio()).holdings[0].shares).toBe(1);

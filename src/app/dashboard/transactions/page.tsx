@@ -6,7 +6,9 @@ import { authOptions } from "@/lib/auth";
 import { TransactionTable } from "@/components/dashboard/transaction-table";
 import { LogTransactionDialog } from "@/components/dashboard/log-transaction-dialog";
 import { getTransactions } from "@/app/actions/transactions";
-import { getCachedUsdIdrRate, getUserBaseCurrency } from "@/lib/requestData";
+import { currencyForTicker } from "@/lib/currency";
+import { Decimal } from "@/lib/ledger";
+import { getReplayedLedger } from "@/lib/requestData";
 import { formatMoney } from "@/lib/format";
 import { ArrowLeftRight } from "lucide-react";
 
@@ -20,23 +22,19 @@ export default async function TransactionsPage() {
     redirect("/login");
   }
 
-  const [res, fxRate, baseCurrency] = await Promise.all([
+  const [res, { baseCurrency, toBase }] = await Promise.all([
     getTransactions(),
-    getCachedUsdIdrRate(),
-    getUserBaseCurrency(session.user.id),
+    getReplayedLedger(session.user.id),
   ]);
-  const transactions = res.success && res.data ? res.data : [];
-  const rate = fxRate ?? 16000;
+  const transactions = res.data ?? [];
 
-  const buyCount = transactions.filter((t) => t.type === "BUY").length;
-  const sellCount = transactions.filter((t) => t.type === "SELL").length;
-  const totalVolume = transactions.reduce((sum, t) => {
-    const value = Math.abs(Number(t.netValue || 0));
-    if (baseCurrency === "USD") {
-      return sum + (t.currency === "IDR" ? value / rate : value);
-    }
-    return sum + (t.currency === "USD" ? value * rate : value);
-  }, 0);
+  const buys = transactions.filter((t) => t.type === "BUY");
+  const sells = transactions.filter((t) => t.type === "SELL");
+  // Each trade at the rate of its own day, like cost and profit.
+  const totalVolume = [...buys, ...sells]
+    .map((t) => toBase(new Decimal(t.netValue).abs(), currencyForTicker(t.ticker), t.executedAt.slice(0, 10)))
+    .reduce((sum, value) => sum.plus(value), new Decimal(0))
+    .toNumber();
 
   return (
     <div className="flex flex-col gap-6">
@@ -74,9 +72,9 @@ export default async function TransactionsPage() {
               Buy / Sell
             </span>
             <div className="mt-1 flex items-center gap-3">
-              <span className="text-lg font-semibold text-gain">{buyCount} Buy</span>
+              <span className="text-lg font-semibold text-gain">{buys.length} Buy</span>
               <span className="text-fg-5">/</span>
-              <span className="text-lg font-semibold text-loss">{sellCount} Sell</span>
+              <span className="text-lg font-semibold text-loss">{sells.length} Sell</span>
             </div>
           </div>
         </div>

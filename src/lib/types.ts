@@ -1,12 +1,5 @@
 export type TransactionType = "BUY" | "SELL" | "DEPOSIT" | "WITHDRAW";
 
-export type TransactionSource =
-  | "MANUAL"
-  | "AJAIB_PDF"
-  | "STOCKBIT_PDF"
-  | "CSV_IMPORT"
-  | "API_SYNC";
-
 export type AssetType = "STOCK" | "ETF" | "BOND" | "MUTUAL_FUND" | "CRYPTO";
 
 export interface PortfolioValuationPoint {
@@ -14,7 +7,10 @@ export interface PortfolioValuationPoint {
   totalMarketValue: number;
   totalCostBasis: number;
   unrealizedPnL: number;
-  dailyReturn: number;
+  // Everything bought (with fees) and received for sales (after fees) from the
+  // first trade up to this point.
+  purchasesToDate: number;
+  proceedsToDate: number;
 }
 
 export interface TransactionRecord {
@@ -29,17 +25,16 @@ export interface TransactionRecord {
   totalFees: number;
   netValue: number;
   currency: string;
-  source: TransactionSource;
 }
 
 export interface TopTradedAsset {
   ticker: string;
   name: string;
-  sector: string;
   totalVolume: number;
   tradeCount: number;
   lastPrice: number;
-  changePercent: number;
+  // Null when there is no live quote.
+  changePercent: number | null;
   currency: string;
 }
 
@@ -47,11 +42,11 @@ export interface PortfolioSummary {
   totalValue: number;
   totalCostBasis: number;
   unrealizedPnL: number;
-  totalReturnPct: number;
   realizedPnL: number;
   lifetimePnL: number;
   lifetimeReturnPct: number;
   holdingsCount: number;
   currency: string;
-  exchangeRate?: number;
+  // Rupiah for one dollar, or null when nothing had to be converted.
+  exchangeRate: number | null;
 }

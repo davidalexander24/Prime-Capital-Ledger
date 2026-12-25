@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 
+import { LoadError, UnavailableNotice } from "@/components/dashboard/data-notice";
 import { SummaryCards } from "@/components/dashboard/summary-cards";
 import { ValuationChart } from "@/components/charts/valuation-chart";
 import { TransactionTable } from "@/components/dashboard/transaction-table";
@@ -12,7 +13,6 @@ import {
   getHoldingsDailyChange,
 } from "@/app/actions/dashboard";
 import { getPortfolioHoldings } from "@/app/actions/portfolio";
-import { getCachedUsdIdrRate, getUserBaseCurrency } from "@/lib/requestData";
 import { formatDate } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -24,77 +24,13 @@ export default async function DashboardPage() {
     redirect("/login");
   }
 
-  const userId = session.user.id;
-
-  const [valuationRes, transactionsRes, moversRes, holdingsRes, fxRate, baseCurrency] =
-    await Promise.all([
-      getHistoricalValuations(),
-      getRecentTransactions(),
-      getHoldingsDailyChange().catch(() => ({
-        success: false as const,
-        data: null,
-        error: null,
-      })),
-      getPortfolioHoldings(),
-      getCachedUsdIdrRate(),
-      getUserBaseCurrency(userId),
-    ]);
-
-  const valuation = valuationRes.success && valuationRes.data ? valuationRes.data : [];
-  const transactions = transactionsRes.success && transactionsRes.data ? transactionsRes.data : [];
-  const movers = moversRes.success && moversRes.data ? moversRes.data : [];
-  const holdings = holdingsRes.success && holdingsRes.data ? holdingsRes.data.holdings : [];
-  const realizedByCurrency = holdingsRes.success && holdingsRes.data ? holdingsRes.data.realizedByCurrency : {};
-  const investedByCurrency = holdingsRes.success && holdingsRes.data ? holdingsRes.data.investedByCurrency : {};
-  const rate = fxRate ?? 16000;
-
-  // Convert a per-currency amount map into the user's base currency via FX.
-  const toBaseCurrency = (byCurrency: Record<string, number>): number => {
-    let total = 0;
-    for (const [cur, amount] of Object.entries(byCurrency)) {
-      if (baseCurrency === "USD") {
-        total += cur === "IDR" ? amount / rate : amount;
-      } else {
-        total += cur === "USD" ? amount * rate : amount;
-      }
-    }
-    return total;
-  };
-
-  // Compute totals in IDR or USD, converting positions via FX
-  let totalMarketValueConverted = 0;
-  let totalCostBasisConverted = 0;
-  for (const h of holdings) {
-    if (baseCurrency === "USD") {
-      totalMarketValueConverted += h.currency === "IDR" ? h.marketValue / rate : h.marketValue;
-      totalCostBasisConverted += h.currency === "IDR" ? h.costBasis / rate : h.costBasis;
-    } else {
-      totalMarketValueConverted += h.currency === "USD" ? h.marketValue * rate : h.marketValue;
-      totalCostBasisConverted += h.currency === "USD" ? h.costBasis * rate : h.costBasis;
-    }
-  }
-  const unrealizedPnLConverted = totalMarketValueConverted - totalCostBasisConverted;
-  const totalReturnPct =
-    totalCostBasisConverted > 0 ? (unrealizedPnLConverted / totalCostBasisConverted) * 100 : 0;
-
-  const realizedConverted = toBaseCurrency(realizedByCurrency);
-  const investedConverted = toBaseCurrency(investedByCurrency);
-  const lifetimePnL = unrealizedPnLConverted + realizedConverted;
-  const lifetimeReturnPct =
-    investedConverted > 0 ? (lifetimePnL / investedConverted) * 100 : 0;
-
-  const summary = {
-    totalValue: totalMarketValueConverted,
-    totalCostBasis: totalCostBasisConverted,
-    unrealizedPnL: unrealizedPnLConverted,
-    totalReturnPct,
-    realizedPnL: realizedConverted,
-    lifetimePnL,
-    lifetimeReturnPct,
-    holdingsCount: holdings.filter((h) => h.shares > 0).length,
-    currency: baseCurrency,
-    exchangeRate: baseCurrency === "USD" ? undefined : rate,
-  };
+  const [valuationRes, transactionsRes, moversRes, portfolioRes] = await Promise.all([
+    getHistoricalValuations(),
+    getRecentTransactions(),
+    getHoldingsDailyChange(),
+    getPortfolioHoldings(),
+  ]);
+  const portfolio = portfolioRes.data;
 
   return (
     <div className="flex flex-col gap-6">
@@ -112,19 +48,38 @@ export default async function DashboardPage() {
         </span>
       </div>
 
-      <SummaryCards data={summary} />
+      {portfolio ? (
+        <>
+          <UnavailableNotice items={valuationRes.unavailable ?? portfolio.unavailable} />
+          <SummaryCards
+            data={{
+              totalValue: portfolio.totalMarketValue,
+              totalCostBasis: portfolio.totalCostBasis,
+              unrealizedPnL: portfolio.totalPnl,
+              realizedPnL: portfolio.realizedPnl,
+              lifetimePnL: portfolio.lifetimePnl,
+              lifetimeReturnPct: portfolio.lifetimeReturnPct,
+              holdingsCount: portfolio.holdings.filter((h) => h.shares > 0).length,
+              currency: portfolio.baseCurrency,
+              exchangeRate: portfolio.fxRate,
+            }}
+          />
+        </>
+      ) : (
+        <LoadError />
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
         <div className="lg:col-span-3">
-          <ValuationChart data={valuation} currency={baseCurrency} />
+          <ValuationChart data={valuationRes.data ?? []} currency={portfolio?.baseCurrency ?? "IDR"} />
         </div>
         <div className="lg:col-span-2">
-          <TopTraded data={movers} />
+          <TopTraded data={moversRes.data ?? []} />
         </div>
       </div>
 
       <TransactionTable
-        data={transactions}
+        data={transactionsRes.data ?? []}
         title="Recent transactions"
         subtitle="Your latest buy and sell entries"
         viewAllHref="/dashboard/transactions"

@@ -2,63 +2,27 @@
 
 import prisma from '@/lib/prisma';
 import { getSessionUserId } from '@/lib/auth';
-import { getLedger, getCurrentQuotesForUser } from '@/lib/requestData';
+import { getPortfolioToday } from '@/lib/portfolio';
+import { getCompanyNames } from '@/lib/requestData';
 import { buildPortfolioTimeline } from '@/lib/timeline';
-import type { PortfolioValuationPoint, TransactionRecord } from '@/lib/types';
+import { toTransactionRecord } from '@/lib/transactionRecord';
+import type { PortfolioValuationPoint, TopTradedAsset, TransactionRecord } from '@/lib/types';
+
 type ActionResponse<T> = {
   success: boolean;
   data: T | null;
   error: string | null;
 };
 
-interface HoldingDailyChange {
-  ticker: string;
-  name: string;
-  sector: string;
-  totalVolume: number;
-  tradeCount: number;
-  lastPrice: number;
-  changePercent: number;
-  currency: string;
-}
-
-// Historical Valuation Timeline
-export async function getHistoricalValuations(): Promise<ActionResponse<PortfolioValuationPoint[]>> {
+// Historical valuation timeline. The last point is today, at live prices.
+export async function getHistoricalValuations(): Promise<
+  ActionResponse<PortfolioValuationPoint[]> & { unavailable?: string[] }
+> {
   const userId = await getSessionUserId();
   if (!userId) return { success: false, data: null, error: "Unauthorized" };
   try {
-    const timeline = await buildPortfolioTimeline(userId);
-    const { valuationSeries, finalHoldings, lastPriceByTicker, fxRate, baseCurrency } =
-      timeline;
-
-    if (!valuationSeries.length) {
-      return { success: true, data: [], error: null };
-    }
-
-    // Override the final point with live prices (the only real-time part).
-    const lastPoint = valuationSeries[valuationSeries.length - 1];
-    if (lastPoint && finalHoldings.length > 0) {
-      const quotes = await getCurrentQuotesForUser(userId);
-      let liveMvUSD = 0;
-      let liveMvIDR = 0;
-      for (const holding of finalHoldings) {
-        const price =
-          quotes.get(holding.ticker)?.price ??
-          lastPriceByTicker[holding.ticker] ??
-          0;
-        const positionValue = holding.shares * price;
-        if (holding.currency === "IDR") liveMvIDR += positionValue;
-        else liveMvUSD += positionValue;
-      }
-      const liveTotalMarketValue =
-        baseCurrency === "USD"
-          ? liveMvUSD + liveMvIDR / fxRate
-          : liveMvUSD * fxRate + liveMvIDR;
-      lastPoint.totalMarketValue = liveTotalMarketValue;
-      lastPoint.unrealizedPnL = liveTotalMarketValue - lastPoint.totalCostBasis;
-    }
-
-    return { success: true, data: valuationSeries, error: null };
+    const { valuationSeries, unavailable } = await buildPortfolioTimeline(userId);
+    return { success: true, data: valuationSeries, error: null, unavailable };
   } catch (error) {
     console.error("Error fetching historical valuations:", error);
     return { success: false, data: null, error: "Failed to retrieve valuation history." };
@@ -72,7 +36,7 @@ export async function getRecentTransactions(): Promise<ActionResponse<Transactio
   try {
     const transactions = await prisma.transaction.findMany({
       where: { userId },
-      orderBy: { date: 'desc' },
+      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
       take: 10,
       include: {
         asset: {
@@ -81,38 +45,7 @@ export async function getRecentTransactions(): Promise<ActionResponse<Transactio
       }
     });
 
-    const serializedData: TransactionRecord[] = transactions.map((t) => {
-      const qty = Number(t.quantity);
-      const price = Number(t.executionPrice);
-      const fee = Number(t.fee);
-      const grossValue = qty * price;
-
-      let netValue = grossValue;
-      if (t.type === "BUY") {
-        netValue = grossValue + fee;
-      } else if (t.type === "SELL") {
-        netValue = grossValue - fee;
-      } else if (t.type === "WITHDRAW") {
-        netValue = -grossValue;
-      }
-
-      return {
-        id: t.id,
-        executedAt: t.date.toISOString(),
-        ticker: t.asset?.ticker ?? t.type,
-        assetName: t.asset?.companyName ?? t.type,
-        type: t.type as TransactionRecord["type"],
-        quantity: qty,
-        pricePerShare: price,
-        grossValue,
-        totalFees: fee,
-        netValue,
-        currency: t.asset?.currency ?? "USD",
-        source: "MANUAL" as const,
-      };
-    });
-
-    return { success: true, data: serializedData, error: null };
+    return { success: true, data: transactions.map(toTransactionRecord), error: null };
   } catch (error) {
     console.error("Error fetching recent transactions:", error);
     return { success: false, data: null, error: "Failed to retrieve transaction history." };
@@ -121,65 +54,25 @@ export async function getRecentTransactions(): Promise<ActionResponse<Transactio
 
 // Daily price change for the stocks the user actually owns.
 // Sorted by largest absolute % move first (biggest movers today).
-export async function getHoldingsDailyChange(): Promise<ActionResponse<HoldingDailyChange[]>> {
+export async function getHoldingsDailyChange(): Promise<ActionResponse<TopTradedAsset[]>> {
   const userId = await getSessionUserId();
   if (!userId) return { success: false, data: null, error: "Unauthorized" };
   try {
-    const transactions = await getLedger(userId);
+    const { totals, changePercent, trades } = await getPortfolioToday(userId);
+    const names = await getCompanyNames(userId);
 
-    const holdings = new Map<
-      string,
-      {
-        ticker: string;
-        name: string;
-        currency: string;
-        shares: number;
-        tradeCount: number;
-      }
-    >();
-
-    for (const t of transactions) {
-      if (!t.asset || !t.assetId) continue;
-      if (t.type !== "BUY" && t.type !== "SELL") continue;
-
-      const qty = Number(t.quantity);
-      const holding = holdings.get(t.assetId) ?? {
-        ticker: t.asset.ticker,
-        name: t.asset.companyName,
-        currency: t.asset.currency ?? "USD",
-        shares: 0,
-        tradeCount: 0,
-      };
-
-      if (t.type === "BUY") holding.shares = Math.round((holding.shares + qty) * 1e8) / 1e8;
-      else holding.shares = Math.round((holding.shares - qty) * 1e8) / 1e8;
-      holding.tradeCount += 1;
-
-      holdings.set(t.assetId, holding);
-    }
-
-    const positions = Array.from(holdings.values()).filter(
-      (h) => h.shares > 0
-    );
-
-    const quotes = await getCurrentQuotesForUser(userId);
-
-    const rows = positions.map((p) => {
-      const q = quotes.get(p.ticker);
-      return {
-        ticker: p.ticker,
-        name: p.name,
-        sector: "",
-        totalVolume: p.shares,
-        tradeCount: p.tradeCount,
-        lastPrice: q?.price ?? 0,
-        changePercent: q?.changePercent ?? 0,
-        currency: p.currency,
-      };
-    });
+    const rows = totals.holdings.map((h) => ({
+      ticker: h.ticker,
+      name: names.get(h.ticker) ?? h.ticker,
+      totalVolume: h.shares.toNumber(),
+      tradeCount: trades.filter((t) => t.ticker === h.ticker).length,
+      lastPrice: h.price.toNumber(),
+      changePercent: changePercent.get(h.ticker) ?? null,
+      currency: h.currency,
+    }));
 
     rows.sort(
-      (a, b) => Math.abs(b.changePercent) - Math.abs(a.changePercent)
+      (a, b) => Math.abs(b.changePercent ?? 0) - Math.abs(a.changePercent ?? 0)
     );
 
     return { success: true, data: rows, error: null };

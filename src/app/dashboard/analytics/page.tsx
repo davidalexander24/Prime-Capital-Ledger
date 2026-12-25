@@ -4,6 +4,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 
 import { AnalyticsCharts } from "@/components/dashboard/analytics-charts";
+import { LoadError, UnavailableNotice } from "@/components/dashboard/data-notice";
 import { getAnalyticsData } from "@/app/actions/analytics";
 
 export const metadata: Metadata = { title: "Analytics" };
@@ -17,19 +18,7 @@ export default async function AnalyticsPage() {
     redirect("/login");
   }
 
-  const res = await getAnalyticsData();
-
-  const monthlyReturns = res.success && res.data ? res.data.monthlyReturns : [];
-  const sectorAllocation = res.success && res.data ? res.data.sectorAllocation : [];
-  const metrics = res.success && res.data
-    ? res.data.metrics
-    : [
-        { label: "Sharpe Ratio", value: "0.00", icon: "Target", detail: "Risk-adjusted return" },
-        { label: "Max Drawdown", value: "0.00%", icon: "Activity", detail: "Peak to trough" },
-        { label: "Win Rate", value: "0.0%", icon: "TrendingUp", detail: "Profitable trades" },
-        { label: "Avg Return", value: "0.00%", icon: "BarChart3", detail: "Monthly average" },
-        { label: "Realized P&L", value: "$0.00", icon: "Wallet", detail: "Locked-in gains" },
-      ];
+  const { data } = await getAnalyticsData();
 
   return (
     <div className="flex flex-col gap-6">
@@ -38,11 +27,18 @@ export default async function AnalyticsPage() {
         <p className="mt-1 text-[13px] text-fg-4">Performance metrics and portfolio analytics.</p>
       </div>
 
-      <AnalyticsCharts 
-        monthlyReturns={monthlyReturns} 
-        sectorAllocation={sectorAllocation} 
-        metrics={metrics} 
-      />
+      {data ? (
+        <>
+          <UnavailableNotice items={data.unavailable} />
+          <AnalyticsCharts
+            monthlyReturns={data.monthlyReturns}
+            sectorAllocation={data.sectorAllocation}
+            metrics={data.metrics}
+          />
+        </>
+      ) : (
+        <LoadError />
+      )}
     </div>
   );
 }

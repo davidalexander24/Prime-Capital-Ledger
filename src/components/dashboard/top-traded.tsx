@@ -28,7 +28,8 @@ export function TopTraded({ data }: TopTradedProps) {
       ) : (
         <div className="movers-scroll max-h-96 flex-1 divide-y divide-line-soft overflow-y-auto">
           {data.map((asset, index) => {
-            const isPositive = asset.changePercent >= 0;
+            const change = asset.changePercent;
+            const isPositive = change !== null && change >= 0;
 
             return (
               <div
@@ -56,21 +57,25 @@ export function TopTraded({ data }: TopTradedProps) {
                     <span className="text-[12px] font-semibold tabular-nums text-fg-2">
                       {formatMoney(asset.lastPrice, asset.currency)}
                     </span>
-                    <div
-                      className={`flex items-center gap-0.5 text-[11px] font-medium ${
-                        isPositive
-                          ? "text-gain"
-                          : "text-loss"
-                      }`}
-                    >
-                      {isPositive ? (
-                        <TrendingUp className="h-3 w-3" strokeWidth={2} />
-                      ) : (
-                        <TrendingDown className="h-3 w-3" strokeWidth={2} />
-                      )}
-                      {isPositive ? "+" : ""}
-                      {asset.changePercent.toFixed(2)}%
-                    </div>
+                    {change === null ? (
+                      <span className="text-[11px] text-fg-4">No live price</span>
+                    ) : (
+                      <div
+                        className={`flex items-center gap-0.5 text-[11px] font-medium ${
+                          isPositive
+                            ? "text-gain"
+                            : "text-loss"
+                        }`}
+                      >
+                        {isPositive ? (
+                          <TrendingUp className="h-3 w-3" strokeWidth={2} />
+                        ) : (
+                          <TrendingDown className="h-3 w-3" strokeWidth={2} />
+                        )}
+                        {isPositive ? "+" : ""}
+                        {change.toFixed(2)}%
+                      </div>
+                    )}
                   </div>
                   <span className="text-[11px] tabular-nums text-fg-4">
                     Holding {formatQuantity(asset.totalVolume)}{" "}

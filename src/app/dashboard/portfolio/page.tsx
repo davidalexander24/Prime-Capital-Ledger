@@ -4,7 +4,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 
 import { getPortfolioHoldings } from "@/app/actions/portfolio";
-import { getCachedUsdIdrRate, getUserBaseCurrency } from "@/lib/requestData";
+import { LoadError, UnavailableNotice } from "@/components/dashboard/data-notice";
 import { HoldingsTable } from "@/components/dashboard/holdings-table";
 import { PortfolioSummary } from "@/components/dashboard/portfolio-summary";
 
@@ -15,29 +15,8 @@ export default async function PortfolioPage() {
   if (!session || !session.user) {
     redirect("/login");
   }
-  const userId = session.user.id;
 
-  const [res, fxRate, baseCurrency] = await Promise.all([
-    getPortfolioHoldings(),
-    getCachedUsdIdrRate(),
-    getUserBaseCurrency(userId),
-  ]);
-  const holdings = res.success && res.data?.holdings ? res.data.holdings : [];
-
-
-  const rate = fxRate ?? 16000;
-
-  let totalMarketValueConverted = 0;
-  let totalCostConverted = 0;
-  for (const h of holdings) {
-    if (baseCurrency === "USD") {
-      totalMarketValueConverted += h.currency === "IDR" ? h.marketValue / rate : h.marketValue;
-      totalCostConverted += h.currency === "IDR" ? h.costBasis / rate : h.costBasis;
-    } else {
-      totalMarketValueConverted += h.currency === "USD" ? h.marketValue * rate : h.marketValue;
-      totalCostConverted += h.currency === "USD" ? h.costBasis * rate : h.costBasis;
-    }
-  }
+  const { data } = await getPortfolioHoldings();
 
   return (
     <div className="flex flex-col gap-6">
@@ -50,14 +29,22 @@ export default async function PortfolioPage() {
         </p>
       </div>
 
-      <PortfolioSummary
-        totalMarketValue={totalMarketValueConverted}
-        totalCost={totalCostConverted}
-        baseCurrency={baseCurrency}
-        rate={rate}
-      />
-
-      <HoldingsTable holdings={holdings} />
+      {data ? (
+        <>
+          <UnavailableNotice items={data.unavailable} />
+          <PortfolioSummary
+            totalMarketValue={data.totalMarketValue}
+            totalCost={data.totalCostBasis}
+            totalPnl={data.totalPnl}
+            totalPnlPct={data.totalPnlPct}
+            baseCurrency={data.baseCurrency}
+            rate={data.fxRate}
+          />
+          <HoldingsTable holdings={data.holdings} />
+        </>
+      ) : (
+        <LoadError />
+      )}
     </div>
   );
 }

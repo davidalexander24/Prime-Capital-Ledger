@@ -96,7 +96,7 @@ export function AnalyticsCharts({ monthlyReturns, sectorAllocation, metrics }: A
           <div className="flex items-start justify-between gap-4 border-b border-line-soft px-4 py-4 sm:px-6">
             <div>
               <h2 className="text-sm font-semibold text-fg-1">Monthly returns</h2>
-              <p className="mt-0.5 text-[12px] text-fg-4">Change in portfolio value each month</p>
+              <p className="mt-0.5 text-[12px] text-fg-4">What the holdings returned each month, without the money you added or took out</p>
             </div>
             {hasReturns && (
               <div className="text-right">
@@ -143,7 +143,7 @@ export function AnalyticsCharts({ monthlyReturns, sectorAllocation, metrics }: A
               </ResponsiveContainer>
             ) : (
               <div className="flex h-70 items-center justify-center px-6 text-center">
-                <p className="text-[13px] text-fg-4">Not enough history yet. Monthly returns appear once you have transactions across more than one month.</p>
+                <p className="text-[13px] text-fg-4">No returns yet. They start with the first close after your first purchase.</p>
               </div>
             )}
           </div>

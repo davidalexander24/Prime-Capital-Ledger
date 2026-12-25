@@ -11,6 +11,12 @@ export type HistoricalPricePoint = {
   close: number;
 };
 
+export type PriceHistory = {
+  closes: HistoricalPricePoint[];
+  // False while the close of the last session is still missing.
+  complete: boolean;
+};
+
 // Fetches the most recent market price
 export async function getLatestPrice(ticker: string): Promise<number | null> {
   const cacheKey = `market:price:${ticker}`;
@@ -125,63 +131,71 @@ export async function getMarketQuote(ticker: string): Promise<{ price: number; c
   }
 }
 
+// The daily closes from a date up to yesterday (UTC), so never the price of a
+// session that is still open. Answers null when the request failed, which is not
+// the same as a ticker without closes.
 export async function getHistoricalPrices(
   ticker: string,
-  start: Date,
-  end: Date
-): Promise<HistoricalPricePoint[]> {
-  const startKey = start.toISOString().split("T")[0];
-  const endKey = end.toISOString().split("T")[0];
-  const cacheKey = `market:history:${ticker}:${startKey}:${endKey}`;
+  start: string
+): Promise<PriceHistory | null> {
+  const today = new Date().toISOString().slice(0, 10);
+  const cacheKey = `market:closes:${ticker}:${start}:${today}`;
 
   try {
-    const cached = await redis.get<HistoricalPricePoint[]>(cacheKey);
-    if (cached && cached.length) {
-      return cached;
-    }
+    const cached = await redis.get<PriceHistory>(cacheKey);
+    if (cached) return cached;
   } catch (error) {
     console.warn(`[CACHE WARNING] Failed to read history for ${ticker}:`, error);
   }
 
+  let history: PriceHistory;
   try {
-    const period1 = new Date(start);
-    const period2 = new Date(end);
-    period2.setUTCDate(period2.getUTCDate() + 1);
-
-    const result = await yahooFinance.chart(ticker, {
-      period1,
-      period2,
+    const { meta, quotes } = await yahooFinance.chart(ticker, {
+      period1: new Date(start),
+      period2: new Date(),
       interval: "1d",
     });
-
-    const quotes = result?.quotes ?? [];
-    const cleaned: HistoricalPricePoint[] = [];
-
-    for (const q of quotes) {
-      const close = q.adjclose ?? q.close;
-      if (!q.date || close == null || Number.isNaN(Number(close))) {
-        continue;
-      }
-
-      cleaned.push({
-        date: new Date(q.date).toISOString().split("T")[0],
-        close: Number(close),
-      });
-    }
-
-    try {
-      if (cleaned.length) {
-        await redis.set(cacheKey, cleaned, { ex: HISTORY_CACHE_TTL });
-      }
-    } catch (error) {
-      console.warn(`[CACHE WARNING] Failed to cache history for ${ticker}:`, error);
-    }
-
-    return cleaned;
+    history = finishedCloses(quotes, meta.exchangeTimezoneName || "UTC", today);
   } catch (error) {
-    console.error(`[SYSTEM ERROR] Failed to retrieve history for ${ticker}:`, error);
-    return [];
+    // Yahoo's answer for a symbol it doesn't know or no longer lists.
+    if (!(error instanceof Error && error.message.includes("No data found"))) {
+      console.error(`[SYSTEM ERROR] Failed to retrieve history for ${ticker}:`, error);
+      return null;
+    }
+    history = { closes: [], complete: false };
   }
+
+  try {
+    await redis.set(cacheKey, history, { ex: history.complete ? HISTORY_CACHE_TTL : CACHE_TTL });
+  } catch (error) {
+    console.warn(`[CACHE WARNING] Failed to cache history for ${ticker}:`, error);
+  }
+  return history;
+}
+
+// A bar carries the moment its session opened, so its date is the one at the
+// exchange: USD/IDR opens at midnight in London, which is 23:00 UTC on the day
+// before in summer. `close` is adjusted for splits, `adjclose` for dividends too.
+function finishedCloses(
+  bars: { date: Date; close: number | null }[],
+  timeZone: string,
+  today: string
+): PriceHistory {
+  const dateAtExchange = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const finished = bars
+    .map(({ date, close }) => ({ date: dateAtExchange.format(new Date(date)), close }))
+    .filter(({ date }) => date < today);
+
+  return {
+    closes: finished.filter((bar): bar is HistoricalPricePoint => bar.close != null && bar.close > 0),
+    // Yahoo can take hours to fill in the close of the last session.
+    complete: finished.length > 0 && finished.at(-1)!.close != null,
+  };
 }
 
 // Batched latest price for many tickers. One Redis mget for all cache hits,
