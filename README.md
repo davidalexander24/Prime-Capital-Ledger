@@ -84,7 +84,7 @@ A full-stack Next.js app that lets investors track holdings across brokerages, i
 
 ## How the numbers are computed
 
-Two people who follow this section and never talk should get the same numbers. `tests/ledger` holds small ledgers worked out by hand from it.
+Two people who follow this section and never talk should get the same numbers. `tests/ledger` holds small ledgers worked out by hand from it. `tests/oracle` holds a second calculation, slow and written from this section alone, and compares it with the app on thousands of random ledgers: money to the cent, returns to nine decimals.
 
 ### What goes in
 
