@@ -112,6 +112,9 @@ function SplitDialog({
           />
           <p className="text-[12px] text-fg-4">The first day at the new price. Trades of that day are not changed by the split.</p>
         </div>
+        <p className="text-[12px] text-fg-4">
+          A split you applied in an older version of the app is already in your trades. Recording it again would count it twice.
+        </p>
 
         {error && (
           <div role="alert" className={notice({ tone: "error" })}>

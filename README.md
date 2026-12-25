@@ -101,7 +101,7 @@ A trade or a split counts as long as no `Correction` points at it, and a unique 
 
 **The database refuses the rest.** Triggers stop every `UPDATE`, `DELETE` and `TRUNCATE` on `Transaction`, `Correction`, `StockSplit` and `ImportSession`, whether it comes from the app, from Prisma or from a SQL console. They are in the [migration](prisma/migrations/20261226000000_append_only_ledger/migration.sql).
 
-**Writes of one user take turns.** Each one first locks the user's own row inside its transaction. Every form also makes an id when it opens, which becomes the id of the new row, so a form that arrives twice is recognized.
+**Writes of one user take turns.** Each one first locks the user's own row inside its transaction. The forms for a trade, an import and a split also make an id when they open, which becomes the id of the new row, so a form that arrives twice is recognized. An edit or a removal that arrives twice finds the `Correction` of the first.
 
 **Erasing an account** is the one way around. The app has no button for it. Whoever runs the database calls a function that removes one account with everything in it, and nothing else:
 
@@ -111,9 +111,9 @@ SELECT erase_account("id") FROM "User" WHERE "email" = '...';
 
 What this does not promise:
 
-- Whoever owns the database can switch the triggers off, drop a table or restore a backup.
-- A new trade can carry an old date. The time it was entered is stored with it.
-- The history starts with this version. Edits, removals and splits from before it left no trace.
+- Whoever owns the database can switch the triggers off, rewrite a column with `ALTER TABLE`, drop a table or restore a backup.
+- A new trade can carry an old date. The app stores the time it was entered with it, but the database doesn't check that time.
+- The history starts with this version. Edits, removals and splits from before it left no trace. Such a split was written into the trades, so don't record it again, and enter an older trade of that ticker in the new shares.
 - An erased account can still be in backups, and in the cache for up to 12 hours.
 
 ---
@@ -128,7 +128,7 @@ Two people who follow this section and never talk should get the same numbers. `
 - **Closes.** Yahoo's daily `close`, not `adjclose`. Yahoo adjusts `close` for splits but not for dividends, so all returns are price returns, without dividends. So a split has to be recorded on the Portfolio page. The date of a close is the date at the exchange. A close counts from the next day on (UTC), so a price from an open session never enters the history. A missing or empty close is no close, never a price of 0. Closes are read from 30 days before the first trade of the ticker, and rates from 30 days before the first trade that has to be converted. That covers the longest holidays (the Indonesian exchange closed for 11 days in a row in 2025). A close older than that is no close: the price of the trade says more.
 - **USD/IDR rate.** Yahoo's daily close of `USDIDR=X`, dated in London. The rate of a day is the latest one dated on or before it, or the earliest one there is if none is that old. The rate of today is the live one, or the latest close if there is no live one. If Yahoo has neither, 16,000 is used and the page says that the rate is missing.
 
-- **Splits.** A split of `n` new shares for `o` old ones counts for every trade of that ticker dated before it, no matter which of the two was entered first: `q × n / o` shares at `p × o / n`. A trade is therefore always entered as it is on the statement of its day. The Transactions page lists it in today's shares, and the edit form shows it as it was entered.
+- **Splits.** A split of `n` new shares for `o` old ones counts for every trade of that ticker dated before it, no matter which of the two was entered first: `q × n / o` shares at `p × o / n`. A trade is therefore entered as it is on the statement of its day (splits from before this version are the exception, [see above](#the-ledger-is-append-only)). The Transactions page lists it in today's shares, and the edit form shows it as it was entered.
 
 US tickers trade in dollars and `.JK` tickers in rupiah. The **base currency** is the one the user picked. "In base" means dollars times the rate, or rupiah divided by it.
 
@@ -198,6 +198,7 @@ Cumulative return: 1.10 × 1.10 × 0.97727 = +18.25%. Max drawdown: 2.27%. Avera
 
 - A trade is dated from 1 January 1970 to today. The form refuses other dates, and a statement with one such row is refused as a whole.
 - A split is dated like a trade, and a ticker has at most one on a day.
+- With all its splits counted in, a trade stays below 10 billion shares and a price of 1,000 trillion. What would lead beyond that is refused, whether it is the trade or the split.
 - A trade in a statement is a duplicate if the ledger already counts one with the same ticker, side, date, quantity and price. A trade that was removed is imported again. Copies are counted: when a statement has a fill three times and the ledger had it once before the import, two are added.
 
 ---
