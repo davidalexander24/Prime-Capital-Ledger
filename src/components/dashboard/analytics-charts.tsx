@@ -7,6 +7,7 @@ import {
   BarChart3, TrendingUp, Activity, Target, Wallet
 } from "lucide-react";
 import { StockLogo } from "@/components/ui/stock-logo";
+import { formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { AnalyticsMetric, MonthlyReturn, SectorAllocation } from "@/app/actions/analytics";
 
@@ -22,8 +23,6 @@ interface AnalyticsChartsProps {
 // into a neutral "Other" slice.
 const ALLOCATION_COLORS = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300"];
 const OTHER_COLOR = "oklch(0.45 0.01 262)";
-
-const signedPercent = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 
 const tooltipStyle = {
   background: "var(--raised)",
@@ -102,7 +101,7 @@ export function AnalyticsCharts({ monthlyReturns, sectorAllocation, metrics }: A
               <div className="text-right">
                 <p className="text-[11px] uppercase tracking-[0.08em] text-fg-4">Cumulative</p>
                 <p className={cn("text-[15px] font-semibold tabular-nums", cumulative >= 0 ? "text-gain" : "text-loss")}>
-                  {signedPercent(cumulative)}
+                  {formatPercent(cumulative, { signed: true })}
                 </p>
               </div>
             )}
@@ -136,7 +135,7 @@ export function AnalyticsCharts({ monthlyReturns, sectorAllocation, metrics }: A
                     // The custom bar shape sets no series fill, which Recharts
                     // would use as the item text color.
                     itemStyle={{ color: "var(--fg-1)" }}
-                    formatter={(value) => [signedPercent(Number(value)), "Monthly return"]}
+                    formatter={(value) => [formatPercent(Number(value), { signed: true }), "Monthly return"]}
                   />
                   <Bar dataKey="monthly" maxBarSize={24} shape={ReturnBar} />
                 </BarChart>
@@ -184,7 +183,7 @@ export function AnalyticsCharts({ monthlyReturns, sectorAllocation, metrics }: A
                     <Tooltip
                       contentStyle={tooltipStyle}
                       itemStyle={{ color: "var(--fg-1)" }}
-                      formatter={(value, name) => [`${Number(value).toFixed(1)}%`, String(name).replace(".JK", "")]}
+                      formatter={(value, name) => [formatPercent(Number(value), { digits: 1 }), String(name).replace(".JK", "")]}
                     />
                   </PieChart>
                 </ResponsiveContainer>
@@ -197,7 +196,7 @@ export function AnalyticsCharts({ monthlyReturns, sectorAllocation, metrics }: A
                       {!s.isOther && <StockLogo ticker={s.name} size={18} />}
                       <span className="truncate text-[12px] font-medium text-fg-3">{s.name.replace(".JK", "")}</span>
                     </div>
-                    <span className="text-[12px] font-semibold tabular-nums text-fg-2">{s.value.toFixed(1)}%</span>
+                    <span className="text-[12px] font-semibold tabular-nums text-fg-2">{formatPercent(s.value, { digits: 1 })}</span>
                   </li>
                 ))}
               </ul>

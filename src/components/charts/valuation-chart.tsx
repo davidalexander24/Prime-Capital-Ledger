@@ -16,7 +16,7 @@ import {
   formatAxisDate,
   formatDate,
   formatMoney,
-  roundTo,
+  formatPercent,
 } from "@/lib/format";
 import { changeBetween, sliceByPeriod, type PeriodId } from "@/lib/period";
 
@@ -163,8 +163,7 @@ export function ValuationChart({ data, currency }: ValuationChartProps) {
               {formatMoney(activeValue, currency)}
             </span>
             <span className={`text-[12px] font-medium tabular-nums ${accentColor}`}>
-              {formatMoney(change, currency, { signed: true })} ({change >= 0 ? "+" : ""}
-              {roundTo(changePct, 2).toFixed(2)}%)
+              {formatMoney(change, currency, { signed: true })} ({formatPercent(changePct, { signed: true })})
             </span>
             <span className="text-[11px] text-fg-4">
               {hoverIndex !== null && activePoint

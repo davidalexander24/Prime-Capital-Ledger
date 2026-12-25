@@ -1,6 +1,6 @@
 import { TrendingUp, TrendingDown, Wallet, BarChart3, Layers } from "lucide-react";
 import type { PortfolioSummary } from "@/lib/types";
-import { formatMoney } from "@/lib/format";
+import { formatMoney, formatPercent } from "@/lib/format";
 
 interface SummaryCardsProps {
   data: PortfolioSummary;
@@ -35,7 +35,7 @@ export function SummaryCards({ data }: SummaryCardsProps) {
     },
     {
       label: "Total Return",
-      value: `${data.lifetimeReturnPct.toFixed(2)}%`,
+      value: formatPercent(data.lifetimeReturnPct),
       prefix: lifetimePositive ? "+" : "",
       icon: BarChart3,
       accent: lifetimePositive,

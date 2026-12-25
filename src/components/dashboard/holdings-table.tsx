@@ -3,7 +3,7 @@ import type { HoldingRow } from "@/app/actions/portfolio";
 import { StockLogo } from "@/components/ui/stock-logo";
 import { HoldingActions } from "@/components/dashboard/split-dialog";
 import { rowMenuReveal } from "@/components/app/styles";
-import { formatMoney, formatQuantity } from "@/lib/format";
+import { formatMoney, formatPercent, formatQuantity } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const headCell = "h-10 whitespace-nowrap px-4 text-[11px] font-semibold uppercase tracking-[0.08em] text-fg-4";
@@ -73,8 +73,7 @@ export function HoldingsTable({ holdings }: { holdings: HoldingRow[] }) {
                           )}
                         >
                           {isPositive ? <TrendingUp className="size-3" /> : <TrendingDown className="size-3" />}
-                          {isPositive ? "+" : ""}
-                          {h.pnlPct.toFixed(2)}%
+                          {formatPercent(h.pnlPct, { signed: true })}
                         </span>
                       </div>
                       <HoldingActions ticker={h.ticker} className="-mr-1.5" />
@@ -104,7 +103,7 @@ export function HoldingsTable({ holdings }: { holdings: HoldingRow[] }) {
                       />
                     </div>
                     <span className="shrink-0 text-[11px] font-medium tabular-nums text-fg-3">
-                      {h.weight.toFixed(2)}%
+                      {formatPercent(h.weight)}
                     </span>
                   </div>
                 </li>
@@ -172,14 +171,13 @@ export function HoldingsTable({ holdings }: { holdings: HoldingRow[] }) {
                             {formatMoney(h.pnl, h.currency, { signed: true })}
                           </span>
                           <span className={cn("text-[11px] font-medium tabular-nums", isPositive ? "text-gain" : "text-loss")}>
-                            {isPositive ? "+" : ""}
-                            {h.pnlPct.toFixed(2)}%
+                            {formatPercent(h.pnlPct, { signed: true })}
                           </span>
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex flex-col items-end gap-1">
-                          <span className="text-[12px] font-medium tabular-nums text-fg-2">{h.weight.toFixed(2)}%</span>
+                          <span className="text-[12px] font-medium tabular-nums text-fg-2">{formatPercent(h.weight)}</span>
                           <div className="h-1 w-16 overflow-hidden rounded-full bg-layer-2">
                             <div
                               className="h-full rounded-full bg-brand transition-[width] duration-500 ease-out"

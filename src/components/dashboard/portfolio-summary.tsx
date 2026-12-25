@@ -1,4 +1,4 @@
-import { formatMoney } from "@/lib/format";
+import { formatMoney, formatPercent } from "@/lib/format";
 
 interface PortfolioSummaryProps {
   totalMarketValue: number;
@@ -55,7 +55,7 @@ export function PortfolioSummary({
             {formatMoney(totalPnl, baseCurrency, { signed: true })}
           </p>
           <span className={`text-sm font-medium ${totalPnl >= 0 ? "text-gain" : "text-loss"}`}>
-            ({totalPnlPct >= 0 ? "+" : ""}{totalPnlPct.toFixed(2)}%)
+            ({formatPercent(totalPnlPct, { signed: true })})
           </span>
         </div>
       </div>

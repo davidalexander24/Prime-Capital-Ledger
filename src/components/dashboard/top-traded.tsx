@@ -1,7 +1,7 @@
 import { TrendingUp, TrendingDown } from "lucide-react";
 import type { TopTradedAsset } from "@/lib/types";
 import { StockLogo } from "@/components/ui/stock-logo";
-import { formatMoney, formatQuantity } from "@/lib/format";
+import { formatMoney, formatPercent, formatQuantity } from "@/lib/format";
 
 interface TopTradedProps {
   data: TopTradedAsset[];
@@ -72,8 +72,7 @@ export function TopTraded({ data }: TopTradedProps) {
                         ) : (
                           <TrendingDown className="h-3 w-3" strokeWidth={2} />
                         )}
-                        {isPositive ? "+" : ""}
-                        {change.toFixed(2)}%
+                        {formatPercent(change, { signed: true })}
                       </div>
                     )}
                   </div>

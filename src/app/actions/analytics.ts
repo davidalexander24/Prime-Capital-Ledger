@@ -2,7 +2,7 @@
 
 import { buildPortfolioTimeline } from "@/lib/timeline";
 import { getSessionUserId } from "@/lib/auth";
-import { formatMoney, roundTo } from "@/lib/format";
+import { formatMoney, formatPercent, roundTo } from "@/lib/format";
 import { getPortfolioToday } from "@/lib/portfolio";
 
 type ActionResponse<T> = {
@@ -42,8 +42,6 @@ export interface AnalyticsData {
 
 const MONTH_LABEL = new Intl.DateTimeFormat("en-US", { month: "short", year: "2-digit", timeZone: "UTC" });
 
-const percent = (ratio: number, digits: number) => `${roundTo(ratio * 100, digits).toFixed(digits)}%`;
-
 export async function getAnalyticsData(): Promise<ActionResponse<AnalyticsData>> {
   const userId = await getSessionUserId();
   if (!userId) return { success: false, data: null, error: "Unauthorized" };
@@ -74,19 +72,19 @@ export async function getAnalyticsData(): Promise<ActionResponse<AnalyticsData>>
       },
       {
         label: "Max Drawdown",
-        value: percent(performance.maxDrawdown, 2),
+        value: formatPercent(performance.maxDrawdown * 100),
         icon: "Activity",
         detail: "Peak to trough",
       },
       {
         label: "Win Rate",
-        value: percent(performance.winRate, 1),
+        value: formatPercent(performance.winRate * 100, { digits: 1 }),
         icon: "TrendingUp",
         detail: "Profitable months",
       },
       {
         label: "Avg Return",
-        value: percent(performance.averageMonth, 2),
+        value: formatPercent(performance.averageMonth * 100),
         icon: "BarChart3",
         detail: "Monthly average",
       },

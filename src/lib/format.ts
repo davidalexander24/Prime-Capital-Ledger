@@ -14,7 +14,7 @@ export function formatMoney(
   { signed = false }: { signed?: boolean } = {}
 ): string {
   const isIdr = currency === "IDR";
-  const rounded = isIdr ? Math.round(value) : Math.round(value * 100) / 100;
+  const rounded = roundTo(value, isIdr ? 0 : 2);
   const amount = isIdr
     ? `Rp${IDR_AMOUNT.format(Math.abs(rounded))}`
     : `$${USD_AMOUNT.format(Math.abs(rounded))}`;
@@ -26,8 +26,16 @@ export function formatMoney(
 export function roundTo(value: number, digits: number): number {
   const scale = 10 ** digits;
   // 10.325 * 100 is 1032.4999999999998 in floating point.
-  const scaled = Number((Math.abs(value) * scale).toPrecision(12));
+  const scaled = Number((Math.abs(value) * scale).toPrecision(15));
   return (Math.sign(value) * Math.round(scaled)) / scale || 0;
+}
+
+export function formatPercent(
+  value: number,
+  { digits = 2, signed = false }: { digits?: number; signed?: boolean } = {}
+): string {
+  const rounded = roundTo(value, digits);
+  return `${signed && rounded >= 0 ? "+" : ""}${rounded.toFixed(digits)}%`;
 }
 
 export function formatQuantity(value: number): string {
