@@ -86,14 +86,16 @@ flowchart TD
     UserReview -->|"Tidak"| Cancel([User batalkan])
     UserReview -->|"Ya"| Commit["Server Action: commitParsedTransactions(rows)"]
 
-    Commit --> Dedup{Cek duplikasi<br/>jumlah fill yang sama di ledger}
+    Commit --> UpsertAsset["Pastikan setiap ticker<br/>ada di tabel Asset"]
+    UpsertAsset --> Lock["Mulai database transaction,<br/>kunci baris User"]
+    Lock --> Dedup{Cek duplikasi<br/>jumlah fill yang sama di ledger}
     Dedup -->|"Duplikat"| SkipRow[Skip baris]
-    Dedup -->|"Baru"| UpsertAsset["UPSERT into assets<br/>by ticker"]
-    UpsertAsset --> InsertTx["INSERT into transactions"]
+    Dedup -->|"Baru"| KeepRow[Tandai untuk disimpan]
     SkipRow --> NextRow{Masih ada baris?}
-    InsertTx --> NextRow
+    KeepRow --> NextRow
     NextRow -->|"Ya"| Dedup
-    NextRow -->|"Tidak"| Recompute["Halaman menghitung ulang<br/>posisi dan return dari ledger"]
+    NextRow -->|"Tidak"| InsertTx["INSERT ImportSession dan Transaction,<br/>jika ada baris baru"]
+    InsertTx --> Recompute["Halaman menghitung ulang<br/>posisi dan return dari ledger"]
 
     Recompute --> Success([Selesai - tampilkan jumlah imported & skipped])
 
@@ -103,7 +105,7 @@ flowchart TD
     classDef fail fill:#3f1d1d,stroke:#ef4444,color:#fecaca
     class Start,Success,Cancel startend
     class Validate,AuthCheck,DetectBroker,UserReview,Dedup,NextRow decision
-    class Upload,CallParse,ReadPDF,Extract,NormalizeDate,LookupTicker,BuildRows,Preview,Commit,UpsertAsset,InsertTx,SkipRow,Recompute process
+    class Upload,CallParse,ReadPDF,Extract,NormalizeDate,LookupTicker,BuildRows,Preview,Commit,UpsertAsset,Lock,KeepRow,InsertTx,SkipRow,Recompute process
     class ShowError,Unauthorized,ParseFail fail
 ```
 
@@ -113,7 +115,7 @@ flowchart TD
 - Library parsing: **`unpdf`** untuk mengekstrak text mentah, kemudian regex spesifik per broker (Ajaib vs Stockbit) untuk membaca baris transaksi.
 - **Bulan dalam Bahasa Indonesia** (`Jan`, `Feb`, ..., `Des`) dipetakan ke index bulan JavaScript di awal file.
 - **Yahoo Finance lookup** untuk mendapatkan nama perusahaan dilakukan sekali per ticker dalam satu import agar tidak memukul rate limit.
-- **Deduplikasi** mencegah transaksi yang sama ter-import dua kali ketika user mengunggah laporan yang tumpang tindih periode.
+- **Deduplikasi** mencegah transaksi yang sama ter-import dua kali ketika user mengunggah laporan yang tumpang tindih periode. Karena baris `User` dikunci lebih dulu, impor yang sama yang terkirim beberapa kali sekaligus pun hanya tercatat satu kali.
 - Setelah commit selesai tidak ada snapshot yang ditulis: setiap halaman menghitung ulang nilainya dari ledger, dan cache riwayat di Redis berganti karena kuncinya memuat isi semua transaksi.
 
 ---

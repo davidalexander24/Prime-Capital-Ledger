@@ -28,7 +28,9 @@ A full-stack Next.js app that lets investors track holdings across brokerages, i
 
 - **Numbers that can be checked.** Every figure follows a [written definition](#how-the-numbers-are-computed). Returns are time-weighted, so money put in or taken out is not performance.
 - **Exact decimals** from the database (`Decimal(19,4)` for money, `Decimal(19,9)` for shares) through one [pure module](src/lib/ledger.ts) that does all the portfolio arithmetic. Rounding happens when a number is shown.
-- **The ledger is the only source.** Positions, cost and profit are replayed from the trades and never stored on their own. Trades can be edited and deleted, and a stock split rewrites the older ones, so it is not an append-only ledger and keeps no history of changes.
+- **An append-only ledger.** A trade is written once. An edit, a removal and a stock split are new rows, and the database itself [refuses to change or delete](#the-ledger-is-append-only) what is there.
+- **The ledger is the only source.** Positions, cost and profit are replayed from the trades and never stored on their own.
+- **Sent twice, saved once.** The writes of one user take turns, so the same import sent twenty times at once is one import. [Tests](tests/database/same-moment.test.ts) try this on a real PostgreSQL.
 - **Upstash Redis caching layer** for Yahoo Finance prices and the USD/IDR rate. A failed request is never cached.
 - **Request-scoped data layer**, one ledger query, one replay and one batched Redis `mget` for quotes serve every part of a page.
 - **Memoized valuation timeline**, the day-by-day portfolio history is cached in Redis (keyed by a hash of every field of every trade) so it is not recomputed on every navigation.
@@ -57,9 +59,9 @@ A full-stack Next.js app that lets investors track holdings across brokerages, i
 - Without a live quote the last close is used, and a price that can't be loaded at all is said on the page
 
 **Transactions**
-- Ledger of purchases and sales, with edit and delete. The schema also knows `DEPOSIT` and `WITHDRAW`, but the app has no way to enter them and leaves them out of every number
+- Ledger of purchases and sales. A trade can be edited or removed, and the page lists every change with what the trade said before. The schema also knows `DEPOSIT` and `WITHDRAW`, but the app has no way to enter them and leaves them out of every number
 - Manual entry dialog with ticker search, checked on the server
-- Stock splits, applied to the trades before the split
+- Stock splits, recorded on the Portfolio page and counted for every trade before them. A wrong one can be removed
 
 **Imports**
 - PDF parsing for Ajaib daily transaction statements. A Stockbit parser is in the code, but the page does not offer it yet
@@ -84,6 +86,38 @@ A full-stack Next.js app that lets investors track holdings across brokerages, i
 
 ---
 
+## The ledger is append-only
+
+A trade is stored in the shares and at the price of its own day, and that row never changes again. Everything that happens to it later is a row of its own:
+
+| What you do | What is written |
+|---|---|
+| Edit a trade | The new version as a new `Transaction`, and a `Correction` that takes the old one out of the count |
+| Remove a trade | A `Correction` without a new version |
+| Record a split | A `StockSplit`, applied when the ledger is read |
+| Remove a split | A `Correction` that points at the split |
+
+A trade or a split counts as long as no `Correction` points at it, and a unique key allows only one each. So of two different edits at the same moment one wins, and the other gets a message.
+
+**The database refuses the rest.** Triggers stop every `UPDATE`, `DELETE` and `TRUNCATE` on `Transaction`, `Correction`, `StockSplit` and `ImportSession`, whether it comes from the app, from Prisma or from a SQL console. They are in the [migration](prisma/migrations/20261226000000_append_only_ledger/migration.sql).
+
+**Writes of one user take turns.** Each one first locks the user's own row inside its transaction. Every form also makes an id when it opens, which becomes the id of the new row, so a form that arrives twice is recognized.
+
+**Erasing an account** is the one way around. The app has no button for it. Whoever runs the database calls a function that removes one account with everything in it, and nothing else:
+
+```sql
+SELECT erase_account("id") FROM "User" WHERE "email" = '...';
+```
+
+What this does not promise:
+
+- Whoever owns the database can switch the triggers off, drop a table or restore a backup.
+- A new trade can carry an old date. The time it was entered is stored with it.
+- The history starts with this version. Edits, removals and splits from before it left no trace.
+- An erased account can still be in backups, and in the cache for up to 12 hours.
+
+---
+
 ## How the numbers are computed
 
 Two people who follow this section and never talk should get the same numbers. `tests/ledger` holds small ledgers worked out by hand from it. `tests/oracle` holds a second calculation, slow and written from this section alone, and compares it with the app on random ledgers, 1,700 in every test run: money to the cent, returns to nine decimals.
@@ -91,8 +125,10 @@ Two people who follow this section and never talk should get the same numbers. `
 ### What goes in
 
 - **Trades.** Every `BUY` and `SELL` with its ticker, quantity `q`, price `p`, fee `f` and date. The app keeps no cash account, so `DEPOSIT` and `WITHDRAW` rows count nowhere. Trades dated after today are left out until their date comes. Today is the calendar date in Jakarta.
-- **Closes.** Yahoo's daily `close`, not `adjclose`. Yahoo adjusts `close` for splits but not for dividends, so all returns are price returns, without dividends. A split has to be entered on the Portfolio page, which rewrites the older trades to match. The date of a close is the date at the exchange. A close counts from the next day on (UTC), so a price from an open session never enters the history. A missing or empty close is no close, never a price of 0. Closes are read from 30 days before the first trade of the ticker, and rates from 30 days before the first trade that has to be converted. That covers the longest holidays (the Indonesian exchange closed for 11 days in a row in 2025). A close older than that is no close: the price of the trade says more.
+- **Closes.** Yahoo's daily `close`, not `adjclose`. Yahoo adjusts `close` for splits but not for dividends, so all returns are price returns, without dividends. So a split has to be recorded on the Portfolio page. The date of a close is the date at the exchange. A close counts from the next day on (UTC), so a price from an open session never enters the history. A missing or empty close is no close, never a price of 0. Closes are read from 30 days before the first trade of the ticker, and rates from 30 days before the first trade that has to be converted. That covers the longest holidays (the Indonesian exchange closed for 11 days in a row in 2025). A close older than that is no close: the price of the trade says more.
 - **USD/IDR rate.** Yahoo's daily close of `USDIDR=X`, dated in London. The rate of a day is the latest one dated on or before it, or the earliest one there is if none is that old. The rate of today is the live one, or the latest close if there is no live one. If Yahoo has neither, 16,000 is used and the page says that the rate is missing.
+
+- **Splits.** A split of `n` new shares for `o` old ones counts for every trade of that ticker dated before it, no matter which of the two was entered first: `q × n / o` shares at `p × o / n`. A trade is therefore always entered as it is on the statement of its day. The Transactions page lists it in today's shares, and the edit form shows it as it was entered.
 
 US tickers trade in dollars and `.JK` tickers in rupiah. The **base currency** is the one the user picked. "In base" means dollars times the rate, or rupiah divided by it.
 
@@ -161,7 +197,8 @@ Cumulative return: 1.10 × 1.10 × 0.97727 = +18.25%. Max drawdown: 2.27%. Avera
 ### What the ledger accepts
 
 - A trade is dated from 1 January 1970 to today. The form refuses other dates, and a statement with one such row is refused as a whole.
-- A trade in a statement is a duplicate if the ledger already holds one with the same ticker, side, date, quantity and price. Copies are counted: when a statement has a fill three times and the ledger had it once before the import, two are added.
+- A split is dated like a trade, and a ticker has at most one on a day.
+- A trade in a statement is a duplicate if the ledger already counts one with the same ticker, side, date, quantity and price. A trade that was removed is imported again. Copies are counted: when a statement has a fill three times and the ledger had it once before the import, two are added.
 
 ---
 
@@ -262,11 +299,15 @@ DEV_SEED_NAME="Admin"
 ### 3. Set up the database
 
 ```bash
-npx prisma db push      # sync the schema to the database
-npm run db:seed         # optional, creates the DEV_SEED_* user and demo data
+npx prisma migrate deploy   # creates the tables and the triggers
+npm run db:seed             # optional, creates the DEV_SEED_* user and demo data
 ```
 
-Schema changes use `prisma db push` (edit `prisma/schema.prisma`, then push). The project does not maintain a migration history.
+The seed only fills a database that has no accounts yet. `DIRECT_URL` is for these commands: at Neon it is the address without `-pooler`. Without it they use `DATABASE_URL`.
+
+A database that an older version made with `prisma db push` has the first tables already. Run `npx prisma migrate resolve --applied 0_init` once before `migrate deploy`.
+
+To change the schema, edit `prisma/schema.prisma` and run `npx prisma migrate dev` against a database on your own machine. Don't use `prisma db push`: it leaves no migration, it knows nothing of the triggers, and from an older checkout it can drop the newer tables.
 
 ### 4. Run
 
@@ -287,10 +328,13 @@ Open http://localhost:3000 and sign in.
 | `npm run build` | Production build |
 | `npm run start` | Run the production server |
 | `npm run db:seed` | Seed development data (`prisma/seed.ts`) |
+| `npm run db:backup` | Copy the whole database into a file in your home folder (needs `pg_dump`) |
 | `npm run lint` | Run ESLint |
-| `npm test` | Run the tests (Vitest, no database needed) |
+| `npm test` | Run the tests (Vitest) |
 
-GitHub Actions runs the typecheck, lint, tests and build for every pull request and every push to `main` and `dev`.
+The tests need no database, except the ones in `tests/database`. Those are skipped, and the run says so, unless `TEST_DATABASE_URL` points at a PostgreSQL on your own machine. They make a database of their own there and drop it again.
+
+GitHub Actions runs the typecheck, lint, all tests, the build and a check that the migrations match the schema for every pull request and every push to `main` and `dev`.
 
 ---
 
@@ -300,7 +344,10 @@ GitHub Actions runs the typecheck, lint, tests and build for every pull request 
 prime-capital-ledger/
 ├── prisma/
 │   ├── schema.prisma                # Models, enums, relations
+│   ├── migrations/                  # The tables, and the triggers that keep the ledger append-only
+│   ├── rollback/                    # The way back to the tables of before
 │   └── seed.ts                      # Dev seed script
+├── scripts/backup.ts                # npm run db:backup
 ├── src/
 │   ├── app/
 │   │   ├── (auth)/                  # Login & register pages
@@ -327,6 +374,9 @@ prime-capital-ledger/
 │   │   ├── redis.ts                 # Upstash client
 │   │   ├── marketData.ts            # Yahoo Finance + FX, Redis caching + batched reads
 │   │   ├── ledger.ts                # Every calculation: replay, values, returns (pure, exact decimals)
+│   │   ├── ledgerTables.ts          # Every write to the ledger goes through here
+│   │   ├── ledgerChanges.ts         # What was changed, for the Transactions page
+│   │   ├── splits.ts                # Trades in today's shares
 │   │   ├── requestData.ts           # Request-scoped data layer (React cache dedup), the replayed ledger
 │   │   ├── portfolio.ts             # What the portfolio is worth now
 │   │   ├── timeline.ts              # Valuation and returns per trading day, memoized in Redis
@@ -335,6 +385,7 @@ prime-capital-ledger/
 │   │   └── utils.ts                 # `cn`, formatters
 │   └── assets/                      # Static images (logo)
 ├── tests/                           # Vitest, with the database, Redis and Yahoo stubbed
+│   └── database/                    # The same on a real PostgreSQL: triggers, simultaneous writes, upgrade
 ├── public/                          # Public static assets
 ├── next.config.ts
 ├── prisma.config.ts
@@ -350,6 +401,9 @@ prime-capital-ledger/
 ┌──────┐       ┌─────────────┐       ┌───────┐
 │ User │──1:N──│ Transaction │──N:1──│ Asset │
 │      │       └─────────────┘       └───────┘
+│      │──1:N──│ StockSplit  │──N:1── Asset
+│      │──1:N──│ Correction  │──────► one Transaction or StockSplit
+│      │──1:N──│ImportSession│──1:N── Transaction
 │      │──1:N──│DailyValuation│
 │      │──1:N──│   Account    │      (NextAuth)
 │      │──1:N──│   Session    │      (NextAuth)
@@ -365,8 +419,10 @@ The schema has no `@@map`, so table names match the model names.
 | `Session` | `Session` | NextAuth sessions |
 | `VerificationToken` | `VerificationToken` | NextAuth email verification |
 | `Asset` | `Asset` | Master security data (ticker, company, currency) |
-| `Transaction` | `Transaction` | The ledger: purchases and sales |
-| `ImportSession` | `ImportSession` | Batch metadata for imported statements |
+| `Transaction` | `Transaction` | The ledger: purchases and sales, every version of them. Append-only |
+| `StockSplit` | `StockSplit` | Splits a user recorded. Append-only |
+| `Correction` | `Correction` | Takes one trade or one split out of the count, with the version that counts instead. Append-only |
+| `ImportSession` | `ImportSession` | Batch metadata for imported statements. Append-only |
 | `DailyValuation` | `DailyValuation` | Not used by the app: past values are computed from the ledger. Only the seed fills it |
 
 **Enum** - `TransactionType`: `BUY`, `SELL`, `DEPOSIT`, `WITHDRAW`.
@@ -377,7 +433,8 @@ The schema has no `@@map`, so table names match the model names.
 
 ```bash
 npx prisma studio                        # Visual DB browser
-npx prisma db push                       # Sync schema to the database
+npx prisma migrate status                # Which migrations the database has
+npx prisma migrate deploy                # Run the ones it doesn't have
 npx prisma generate                      # Regenerate client
 npx prisma validate                      # Validate schema
 ```
@@ -393,6 +450,7 @@ npx prisma validate                      # Validate schema
 - Server Components by default. Add `"use client"` only when you need browser APIs, hooks, or event handlers.
 - Absolute imports via the `@/` alias.
 - Use `cn()` from `@/lib/utils` for conditional Tailwind classes; reference semantic design tokens from `globals.css` rather than hardcoding colors.
+- Everything that writes to the ledger goes through `writeLedger()` in `src/lib/ledgerTables.ts`, and everything that reads trades or splits filters with `COUNTED`.
 - Money and shares are `Decimal` in the database and in `src/lib/ledger.ts`, and become a `number` only to be shown. Always pair a value with its currency.
 - A new number starts with its definition in this file and a test with the answer worked out by hand.
 
@@ -406,7 +464,7 @@ Don't edit files in `src/components/ui/` manually. If you need to customize, wra
 
 ### Troubleshooting
 
-- **`prisma generate` fails** - verify `DATABASE_URL` and that the database exists. For a fresh local Postgres: `createdb prime_capital_ledger && npx prisma db push`.
+- **`prisma generate` fails** - verify `DATABASE_URL` and that the database exists. For a fresh local Postgres: `createdb prime_capital_ledger && npx prisma migrate deploy`.
 - **Port 3000 in use** - `npx kill-port 3000` then `npm run dev`.
 - **Tailwind classes not applying** - this project uses Tailwind CSS v4 with PostCSS. Ensure `postcss.config.mjs` is present and `@tailwindcss/postcss` is in `devDependencies`.
 
