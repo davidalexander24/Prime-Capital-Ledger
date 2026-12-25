@@ -1,7 +1,7 @@
 "use server";
 
-import prisma from "@/lib/prisma";
 import { getSessionUserId } from "@/lib/auth";
+import { getLedger } from "@/lib/requestData";
 import { toTransactionRecord } from "@/lib/transactionRecord";
 import type { TransactionRecord } from "@/lib/types";
 
@@ -11,24 +11,13 @@ type ActionResponse<T> = {
   error: string | null;
 };
 
-export async function getTransactions(
-  limit?: number
-): Promise<ActionResponse<TransactionRecord[]>> {
+// The whole ledger, newest first.
+export async function getTransactions(): Promise<ActionResponse<TransactionRecord[]>> {
   const userId = await getSessionUserId();
   if (!userId) return { success: false, data: null, error: "Unauthorized" };
   try {
-    const transactions = await prisma.transaction.findMany({
-      where: { userId },
-      orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }],
-      ...(limit ? { take: limit } : {}),
-      include: {
-        asset: {
-          select: { ticker: true, companyName: true, currency: true },
-        },
-      },
-    });
-
-    return { success: true, data: transactions.map(toTransactionRecord), error: null };
+    const newestFirst = (await getLedger(userId)).toReversed();
+    return { success: true, data: newestFirst.map(toTransactionRecord), error: null };
   } catch (error) {
     console.error("Error fetching transactions:", error);
     return {

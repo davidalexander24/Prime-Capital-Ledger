@@ -6,7 +6,7 @@ import { performance, valueByDay, type Close } from "@/lib/ledger";
 import { getHistoricalPrices } from "@/lib/marketData";
 import { firstTradeDay, getPortfolioToday } from "@/lib/portfolio";
 import { redis } from "@/lib/redis";
-import { historyStart, type ReplayedLedger } from "@/lib/requestData";
+import { getCountedTrades, getReplayedLedger, historyStart, type CountedTrades, type ReplayedLedger } from "@/lib/requestData";
 import type { PortfolioValuationPoint } from "@/lib/types";
 
 const HISTORY_TTL = 60 * 60 * 12; // 12 hours
@@ -42,9 +42,11 @@ export interface PortfolioTimeline {
 }
 
 export const buildPortfolioTimeline = cache(async (userId: string): Promise<PortfolioTimeline> => {
-  const portfolio = await getPortfolioToday(userId);
+  const [portfolio, { points, performance, unpriced }] = await Promise.all([
+    getPortfolioToday(userId),
+    getHistory(userId),
+  ]);
   const { baseCurrency, replay, totals, today } = portfolio;
-  const { points, performance, unpriced } = await getHistory(userId, portfolio);
 
   const valuationSeries = replay.steps.length
     ? [
@@ -72,8 +74,8 @@ export const buildPortfolioTimeline = cache(async (userId: string): Promise<Port
 
 // The history is kept in Redis, so a page load doesn't fetch every ticker's
 // closes and value every day again.
-async function getHistory(userId: string, ledger: ReplayedLedger): Promise<PortfolioHistory> {
-  const cacheKey = `history:${userId}:${signature(ledger)}`;
+async function getHistory(userId: string): Promise<PortfolioHistory> {
+  const cacheKey = `history:${userId}:${signature(await getCountedTrades(userId))}`;
   try {
     const cached = await redis.get<PortfolioHistory>(cacheKey);
     if (cached) return cached;
@@ -81,6 +83,7 @@ async function getHistory(userId: string, ledger: ReplayedLedger): Promise<Portf
     console.warn(`[CACHE WARNING] history read failed for ${userId}:`, error);
   }
 
+  const ledger = await getReplayedLedger(userId);
   const tickers = ledger.replay.positions.map((p) => p.ticker);
   const histories = await Promise.all(
     tickers.map((ticker) => getHistoricalPrices(ticker, historyStart(firstTradeDay(ledger, ticker))))
@@ -89,7 +92,7 @@ async function getHistory(userId: string, ledger: ReplayedLedger): Promise<Portf
 
   // The result of a failed request would stay on the page for hours.
   if (histories.every((h) => h !== null) && ledger.unavailable.length === 0) {
-    const finished = histories.every((h) => h.complete);
+    const finished = ledger.ratesComplete && histories.every((h) => h.complete);
     try {
       await redis.set(cacheKey, history, { ex: finished ? HISTORY_TTL : UNFINISHED_HISTORY_TTL });
     } catch (error) {
@@ -101,7 +104,7 @@ async function getHistory(userId: string, ledger: ReplayedLedger): Promise<Portf
 
 // Changes with anything the history is made of: every field of every trade,
 // the base currency and the day (UTC, because that is when a close counts).
-function signature({ baseCurrency, trades }: ReplayedLedger): string {
+function signature({ baseCurrency, trades }: CountedTrades): string {
   const parts = [dayOf(new Date()), baseCurrency, trades];
   return createHash("sha256").update(JSON.stringify(parts)).digest("base64url");
 }

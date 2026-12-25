@@ -92,6 +92,32 @@ describe("a US and an IDX holding in rupiah", () => {
   });
 });
 
+// Each wait for Redis adds to the loading time, so they should not queue up.
+test("prices and history are read at the same time", async () => {
+  resetLedger("USD");
+  now("2026-07-08T06:00:00Z");
+  closes("TEST", { "2026-07-06": 100, "2026-07-07": 110 });
+  trade("BUY", 10, "TEST", 100, "2026-07-06");
+  await buildPortfolioTimeline(USER);
+
+  const asked: string[] = [];
+  let release = () => {};
+  vi.spyOn(redis, "mget").mockImplementation(async (...keys) => {
+    asked.push("quotes");
+    await new Promise<void>((resolve) => (release = resolve));
+    return keys.map(() => ({ price: 110, changePercent: 0 }));
+  });
+  const get = redis.get;
+  vi.spyOn(redis, "get").mockImplementation(async (key) => {
+    if (key.startsWith("history:")) asked.push("history");
+    return get(key);
+  });
+  const page = buildPortfolioTimeline(USER);
+  await vi.waitFor(() => expect(asked.sort()).toEqual(["history", "quotes"]));
+  release();
+  expect((await page).valuationSeries.at(-1)!.totalMarketValue).toBe(1100);
+});
+
 describe("what Yahoo does not answer", () => {
   beforeEach(() => {
     resetLedger("USD");
@@ -129,6 +155,18 @@ describe("what Yahoo does not answer", () => {
     closes("TEST", { "2026-07-07": 110, "2026-07-08": 110 });
     await buildPortfolioTimeline(USER);
     expect(Math.min(...secondsKept())).toBeGreaterThanOrEqual(6 * 60 * 60);
+  });
+
+  test("the same when only the exchange rate still lacks its last close", async () => {
+    resetLedger("IDR");
+    trade("BUY", 1, "TEST", 100, "2026-07-06");
+    closes("TEST", { "2026-07-06": 100, "2026-07-07": 100 });
+    rates({ "2026-07-06": 15000, "2026-07-07": null as unknown as number });
+    quote("USDIDR=X", 16000);
+    const kept = vi.spyOn(redis, "set");
+    await buildPortfolioTimeline(USER);
+    const [, , { ex }] = kept.mock.calls.find(([key]) => key.startsWith("history:")) as unknown as [string, unknown, { ex: number }];
+    expect(ex).toBe(15 * 60);
   });
 });
 

@@ -52,26 +52,16 @@ export const getCachedUsdIdrRate = cache(async () => {
   return getUsdIdrRate();
 });
 
-export interface ReplayedLedger {
+export interface CountedTrades {
   baseCurrency: Currency;
   today: string;
   trades: Trade[];
-  replay: Replay;
-  toBase: ToBase;
-  // Rupiah for one dollar today, or null when nothing has to be converted.
-  fxRate: number | null;
-  // What Yahoo has no answer for, in words for the user.
-  unavailable: string[];
 }
 
-// The ledger turned into positions, cost and realized profit. Every page
-// starts from this one replay.
-export const getReplayedLedger = cache(async (userId: string): Promise<ReplayedLedger> => {
-  const [transactions, baseCurrency, liveRate] = await Promise.all([
-    getLedger(userId),
-    getUserBaseCurrency(userId),
-    getCachedUsdIdrRate(),
-  ]);
+// The trades that count today, and the currency everything is shown in. Needs
+// no prices, so what depends only on the trades doesn't have to wait for them.
+export const getCountedTrades = cache(async (userId: string): Promise<CountedTrades> => {
+  const [transactions, baseCurrency] = await Promise.all([getLedger(userId), getUserBaseCurrency(userId)]);
   const today = todayInJakarta();
   // Compared as dates: as text, a year of five digits ("+020226-07-06") comes
   // before today, and the form used to accept one.
@@ -91,6 +81,25 @@ export const getReplayedLedger = cache(async (userId: string): Promise<ReplayedL
         ]
       : []
   );
+  return { baseCurrency, today, trades };
+});
+
+export interface ReplayedLedger extends CountedTrades {
+  replay: Replay;
+  toBase: ToBase;
+  // Rupiah for one dollar today, or null when nothing has to be converted.
+  fxRate: number | null;
+  // False while the last close of the exchange rate is still missing.
+  ratesComplete: boolean;
+  // What Yahoo has no answer for, in words for the user.
+  unavailable: string[];
+}
+
+// The ledger turned into positions, cost and realized profit. Every page
+// starts from this one replay.
+export const getReplayedLedger = cache(async (userId: string): Promise<ReplayedLedger> => {
+  const [counted, liveRate] = await Promise.all([getCountedTrades(userId), getCachedUsdIdrRate()]);
+  const { baseCurrency, today, trades } = counted;
 
   const converted = trades.find((t) => currencyForTicker(t.ticker) !== baseCurrency);
   const history = converted ? await getHistoricalPrices("USDIDR=X", historyStart(converted.date)) : null;
@@ -99,12 +108,11 @@ export const getReplayedLedger = cache(async (userId: string): Promise<ReplayedL
   const toBase = converter(baseCurrency, [...pastRates, { date: today, close: fxRate }]);
 
   return {
-    baseCurrency,
-    today,
-    trades,
+    ...counted,
     replay: replay(trades, today, toBase),
     toBase,
     fxRate: converted ? fxRate : null,
+    ratesComplete: !converted || history?.complete === true,
     unavailable: converted && pastRates.length === 0 ? ["USD/IDR"] : [],
   };
 });

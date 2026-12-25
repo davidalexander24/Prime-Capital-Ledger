@@ -1,9 +1,8 @@
 "use server";
 
-import prisma from '@/lib/prisma';
 import { getSessionUserId } from '@/lib/auth';
 import { getPortfolioToday } from '@/lib/portfolio';
-import { getCompanyNames } from '@/lib/requestData';
+import { getCompanyNames, getLedger } from '@/lib/requestData';
 import { buildPortfolioTimeline } from '@/lib/timeline';
 import { toTransactionRecord } from '@/lib/transactionRecord';
 import type { PortfolioValuationPoint, TopTradedAsset, TransactionRecord } from '@/lib/types';
@@ -34,18 +33,8 @@ export async function getRecentTransactions(): Promise<ActionResponse<Transactio
   const userId = await getSessionUserId();
   if (!userId) return { success: false, data: null, error: "Unauthorized" };
   try {
-    const transactions = await prisma.transaction.findMany({
-      where: { userId },
-      orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
-      take: 10,
-      include: {
-        asset: {
-          select: { ticker: true, companyName: true, currency: true }
-        }
-      }
-    });
-
-    return { success: true, data: transactions.map(toTransactionRecord), error: null };
+    const newestFirst = (await getLedger(userId)).toReversed();
+    return { success: true, data: newestFirst.slice(0, 10).map(toTransactionRecord), error: null };
   } catch (error) {
     console.error("Error fetching recent transactions:", error);
     return { success: false, data: null, error: "Failed to retrieve transaction history." };
