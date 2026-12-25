@@ -16,7 +16,7 @@ const tables: Record<"user" | "asset" | "transaction" | "importSession", Row[]> 
   importSession: [],
 };
 const history = new Map<string, Map<string, { close: number; adjclose: number }>>();
-const live = new Map<string, number>();
+const live = new Map<string, { price: number; change: number }>();
 const broken = new Set<string>();
 const cached = new Map<string, string>();
 let created = 0;
@@ -87,8 +87,9 @@ export function closes(ticker: string, byDate: Record<string, number>, dividendF
 
 export const rates = (byDate: Record<string, number>) => closes("USDIDR=X", byDate);
 
-// The live price, which is the last close unless a test sets another one.
-export const quote = (ticker: string, price: number) => live.set(ticker, price);
+// The live price, which is the last close unless a test sets another one, and
+// its change since the session before, in percent.
+export const quote = (ticker: string, price: number, change = 0) => live.set(ticker, { price, change });
 
 // The same close on every weekday from the first date to the last.
 export function weekdays(from: string, to: string, close: number): Record<string, number> {
@@ -243,8 +244,8 @@ export class YahooFinance {
   async quote(ticker: string) {
     if (broken.has(ticker)) throw new Error(`Yahoo is down for ${ticker}`);
     const bars = [...(history.get(ticker) ?? [])].sort(([a], [b]) => (a < b ? -1 : 1));
-    const price = live.get(ticker) ?? bars.at(-1)?.[1].close;
-    return { symbol: ticker, regularMarketPrice: price, regularMarketChangePercent: 0, longName: ticker };
+    const { price, change } = live.get(ticker) ?? { price: bars.at(-1)?.[1].close, change: 0 };
+    return { symbol: ticker, regularMarketPrice: price, regularMarketChangePercent: change, longName: ticker };
   }
 
   async chart(ticker: string, { period1, period2 }: { period1: Date | string; period2?: Date | string }) {

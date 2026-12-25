@@ -3,8 +3,10 @@ import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { breakYahoo, closes, quote, rates, redis, repairYahoo, resetLedger, trade, USER } from "../support/ledger";
 import { getAnalyticsData } from "@/app/actions/analytics";
+import { getHoldingsDailyChange } from "@/app/actions/dashboard";
 import { createManualTransaction, updateTransaction, type LogTransactionInput } from "@/app/actions/logTransaction";
-import { getPortfolioHoldings } from "@/app/actions/portfolio";
+import { commitParsedTransactions, type ParsedRow } from "@/app/actions/import";
+import { applyStockSplit, getPortfolioHoldings } from "@/app/actions/portfolio";
 import AnalyticsPage from "@/app/dashboard/analytics/page";
 import DashboardPage from "@/app/dashboard/page";
 import PortfolioPage from "@/app/dashboard/portfolio/page";
@@ -41,6 +43,90 @@ afterEach(() => {
 async function text(page: () => Promise<ReactElement>) {
   return renderToStaticMarkup(await page()).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
 }
+
+// Every number on every page, for a ledger with fees, a sale, two currencies and
+// live prices that differ from the last closes.
+//
+// Bought: 10 TEST at 100 + 20 = $1,020, at 15,000 is 15,300,000. 100 BBCA at
+// 10,000 + 5,000 = 1,005,000. Together 16,305,000.
+// Sold: 4 TEST at 110 - 10 = $430, at 16,000 is 6,880,000. Their cost was 4/10 of
+// 15,300,000 = 6,120,000, so 760,000 is realized.
+// Left: 6 TEST that cost $612 or 9,180,000, and BBCA: 10,185,000 of cost.
+// Worth: 6 x 125 = $750, at 17,000 is 12,750,000. BBCA 900,000. Together
+// 13,650,000, so 3,465,000 is unrealized, 34.02% of the cost.
+// Lifetime 4,225,000 = 13,650,000 + 6,880,000 - 16,305,000, 25.91% of purchases.
+describe("a ledger worked out by hand, page by page", () => {
+  beforeEach(() => {
+    resetLedger("IDR");
+    now("2026-07-09T06:00:00Z");
+    rates({ "2026-07-06": 15000, "2026-07-07": 16000, "2026-07-08": 16000 });
+    quote("USDIDR=X", 17000);
+    closes("TEST", { "2026-07-06": 100, "2026-07-07": 110, "2026-07-08": 120 });
+    quote("TEST", 125, 4.17);
+    closes("BBCA.JK", { "2026-07-06": 10000, "2026-07-07": 10000, "2026-07-08": 9900 });
+    quote("BBCA.JK", 9000, -9.09);
+    trade("BUY", 10, "TEST", 100, "2026-07-06", 20);
+    trade("BUY", 100, "BBCA.JK", 10000, "2026-07-06", 5000);
+    trade("SELL", 4, "TEST", 110, "2026-07-07", 10);
+  });
+
+  const newestFirst =
+    "TEST TEST SELL 07 Jul 2026 4 × $110.00 $430.00 " +
+    "BBCA BBCA.JK BUY 06 Jul 2026 100 × Rp10.000 Rp1.005.000 " +
+    "TEST TEST BUY 06 Jul 2026 10 × $100.00 $1,020.00";
+
+  test("the dashboard", async () => {
+    const page = await text(DashboardPage);
+    expect(page).toContain("Portfolio Value Rp13.650.000 Cost basis: Rp10.185.000 Converted at 1 USD = Rp17.000");
+    expect(page).toContain("Lifetime P&amp;L + Rp4.225.000 Realized +Rp760.000 · Unrealized +Rp3.465.000");
+    expect(page).toContain("Total Return + 25.91%");
+    expect(page).toContain("Holdings 2 Active positions");
+    expect(page).toContain("Rp13.650.000 +Rp4.225.000 (+25.91%) All time");
+    expect(page).toContain("1 BBCA BBCA.JK Rp9.000 -9.09% Holding 100 shares 2 TEST TEST $125.00 +4.17% Holding 6 shares");
+    expect(page).toContain(newestFirst);
+  });
+
+  test("the largest daily move comes first, up or down", async () => {
+    closes("KO", { "2026-07-08": 70 });
+    quote("KO", 70, 0.5);
+    trade("BUY", 1, "KO", 70, "2026-07-08");
+    expect((await getHoldingsDailyChange()).data!.map((row) => row.changePercent)).toEqual([-9.09, 4.17, 0.5]);
+  });
+
+  // TEST: 612 / 6 = 102, and 138 / 612 = 22.55%. BBCA: 1,005,000 / 100 = 10,050,
+  // and -105,000 / 1,005,000 = -10.45%. Weights: 12.75 / 13.65 and 0.9 / 13.65.
+  test("the Portfolio page", async () => {
+    const page = await text(PortfolioPage);
+    expect(page).toContain("Total Market Value Rp13.650.000 Converted at 1 USD = Rp17.000");
+    expect(page).toContain("Total Cost Basis Rp10.185.000");
+    expect(page).toContain("+Rp3.465.000 (+34.02%) Includes the change in USD/IDR");
+    expect(page).toContain("$750.00 +22.55% Shares 6 Avg $102.00 Last $125.00 93.41%");
+    expect(page).toContain("6 $102.00 $125.00 $750.00 +$138.00 +22.55% 93.41%");
+    expect(page).toContain("Rp900.000 -10.45% Shares 100 Avg Rp10.050 Last Rp9.000 6.59%");
+    expect(page).toContain("100 Rp10.050 Rp9.000 Rp900.000 -Rp105.000 -10.45% 6.59%");
+  });
+
+  // 15,300,000 + 1,005,000 + 6,880,000 = 23,185,000.
+  test("the Transactions page", async () => {
+    const page = await text(TransactionsPage);
+    expect(page).toContain("Total Transactions 3 Buy / Sell 2 Buy / 1 Sell Total Volume Rp23.185.000");
+    expect(page).toContain(newestFirst);
+  });
+
+  // Monday: (15,000,000 + 1,000,000) / 16,305,000.
+  // Tuesday: (6 x 110 x 16,000 + 1,000,000 + 6,880,000) / 16,000,000.
+  // Wednesday: (6 x 120 x 16,000 + 990,000) / 11,560,000.
+  // 0.98129 x 1.1525 x 1.08218 = 1.22388. The peak is the end, the fall is Monday's.
+  test("the Analytics page", async () => {
+    const page = await text(AnalyticsPage);
+    expect(page).toContain("Max Drawdown 1.87%");
+    expect(page).toContain("Win Rate 100.0%");
+    expect(page).toContain("Avg Return 22.39%");
+    expect(page).toContain("Realized P&amp;L +Rp760.000");
+    expect(page).toContain("Cumulative +22.39%");
+    expect(page).toContain("2 holdings TEST 93.4% BBCA 6.6%");
+  });
+});
 
 describe("a US and an IDX holding in rupiah", () => {
   // TEST: 10 x 100 at 15,000 = 15,000,000 paid. Now 10 x 110 at 16,000 =
@@ -213,6 +299,48 @@ test("an edit can't move a trade to an impossible date either", async () => {
   }
 });
 
+describe("what is written to the ledger", () => {
+  beforeEach(() => {
+    resetLedger("USD");
+    now("2026-07-09T06:00:00Z");
+    closes("TEST", { "2026-07-06": 100, "2026-07-07": 100, "2026-07-08": 100 });
+  });
+  const position = async () => {
+    const { shares, costBasis } = (await getPortfolioHoldings()).data!.holdings[0];
+    return { shares, costBasis };
+  };
+
+  // 100 / 3 = 33.333333333 shares, the 9 decimals the column keeps.
+  test("an amount of money becomes shares", async () => {
+    const input = { ticker: "TEST", companyName: "", type: "BUY", inputMode: "dollars", amount: 100, pricePerShare: 3, fee: 0, date: "2026-07-06" } as const;
+    expect((await createManualTransaction(input)).success).toBe(true);
+    expect((await position()).shares).toBe(33.333333333);
+  });
+
+  // 10 at 300 become 30 at 100. The share bought on the day of the split was
+  // already a new one.
+  test("a split changes the trades before its date and not the cost", async () => {
+    trade("BUY", 10, "TEST", 300, "2026-07-06");
+    trade("BUY", 1, "TEST", 100, "2026-07-08");
+    expect((await applyStockSplit("TEST", 3, "2026-07-08")).success).toBe(true);
+    expect(await position()).toEqual({ shares: 31, costBasis: 3100 });
+  });
+
+  const row = { type: "BUY", ticker: "TEST", companyName: "", quantity: 2, price: 100, fee: 1.2, feeRaw: "1.25", date: "2026-07-06", currency: "USD" } satisfies ParsedRow;
+
+  test("a statement counts with the fee that is printed on it", async () => {
+    await commitParsedTransactions([row], "statement.pdf");
+    expect(await position()).toEqual({ shares: 2, costBasis: 201.25 });
+  });
+
+  test("a statement with a price or a quantity of 0 is refused", async () => {
+    for (const wrong of [{ price: 0 }, { quantity: 0 }, { quantity: -1 }]) {
+      expect((await commitParsedTransactions([row, { ...row, ...wrong }], "statement.pdf")).success).toBe(false);
+    }
+    expect((await getPortfolioHoldings()).data!.holdings).toEqual([]);
+  });
+});
+
 describe("the change above the valuation chart, for a period", () => {
   const point = (date: string, value: number, purchases: number, proceeds: number): PortfolioValuationPoint => ({
     date,
@@ -235,6 +363,21 @@ describe("the change above the valuation chart, for a period", () => {
     const { points, opening } = sliceByPeriod(data, period);
     return changeBetween(opening, points.at(-1));
   };
+
+  test.each([
+    ["1W", "2026-03-24"],
+    ["1M", "2026-02-28"],
+    ["3M", "2025-12-31"],
+    ["YTD", "2025-12-31"],
+    ["1Y", "2025-03-31"],
+  ] as const)("%s before 31 March 2026 is counted from the close of %s", (period, day) => {
+    const daily: PortfolioValuationPoint[] = [];
+    for (let t = Date.parse("2025-01-01"); t <= Date.parse("2026-03-31"); t += 86_400_000) {
+      daily.push(point(new Date(t).toISOString().slice(0, 10), 1000, 1000, 0));
+    }
+    const { points, opening } = sliceByPeriod(daily, period);
+    expect([opening!.date, points[0].date, points.at(-1)!.date]).toEqual([day, day, "2026-03-31"]);
+  });
 
   // 1,600 + 500 - (1,200 + 800) = 100, of 2,000.
   test("the year to date starts from the last close of the old year", () => {
