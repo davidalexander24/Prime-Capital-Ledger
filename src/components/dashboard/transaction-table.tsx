@@ -25,7 +25,7 @@ import {
   LogTransactionDialog,
   type EditTransactionData,
 } from "./log-transaction-dialog";
-import { deleteTransaction } from "@/app/actions/logTransaction";
+import { removeTransaction } from "@/app/actions/logTransaction";
 import { StockLogo } from "@/components/ui/stock-logo";
 import { AppDialog, AppDialogBody, AppDialogClose, AppDialogFooter } from "@/components/app/app-dialog";
 import { RowMenu, RowMenuItem } from "@/components/app/row-menu";
@@ -50,8 +50,7 @@ function toEditData(tx: TransactionRecord): EditTransactionData {
     ticker: tx.ticker,
     companyName: tx.assetName,
     type: tx.type as "BUY" | "SELL",
-    quantity: tx.quantity,
-    pricePerShare: tx.pricePerShare,
+    ...tx.asTraded,
     totalFees: tx.totalFees,
     executedAt: tx.executedAt,
   };
@@ -115,10 +114,10 @@ export function TransactionTable({
     setDeleting(true);
     setDeleteError(null);
     try {
-      const res = await deleteTransaction(deleteTarget.id);
+      const res = await removeTransaction(deleteTarget.id);
+      router.refresh();
       if (res.success) {
         setDeleteTarget(null);
-        router.refresh();
       } else {
         setDeleteError(res.message);
       }

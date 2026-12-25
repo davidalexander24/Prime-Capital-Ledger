@@ -21,11 +21,11 @@ export const todayInJakarta = (): string => JAKARTA.format(new Date());
 
 export const FIRST_TRADE_DAY = "1970-01-01";
 
-// Why a trade can't have this date, or null when it can.
-export function tradeDateError(value: string): string | null {
+// Why a trade or a split can't have this date, or null when it can.
+export function tradeDateError(value: string, name = "transaction date"): string | null {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Invalid transaction date.";
-  if (date.getTime() < Date.parse(FIRST_TRADE_DAY)) return "The transaction date can't be before 1 January 1970.";
-  if (dayOf(date) > todayInJakarta() || date.getUTCFullYear() > 9999) return "The transaction date can't be in the future.";
+  if (Number.isNaN(date.getTime())) return `Invalid ${name}.`;
+  if (date.getTime() < Date.parse(FIRST_TRADE_DAY)) return `The ${name} can't be before 1 January 1970.`;
+  if (dayOf(date) > todayInJakarta() || date.getUTCFullYear() > 9999) return `The ${name} can't be in the future.`;
   return null;
 }

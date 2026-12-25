@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -38,6 +39,10 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
+
+// Every form has an id of its own.
+const log = (input: LogTransactionInput) => createManualTransaction(input, randomUUID());
+const importRows = (rows: ParsedRow[]) => commitParsedTransactions(rows, "statement.pdf", randomUUID());
 
 // What a reader sees, without the markup.
 async function text(page: () => Promise<ReactElement>) {
@@ -295,7 +300,7 @@ test("an edit can't move a trade to an impossible date either", async () => {
   expect((await updateTransaction(id, input)).success).toBe(true);
   for (const date of ["0100-01-01", "2026-07-09", "not a date"]) {
     expect((await updateTransaction(id, { ...input, date })).success).toBe(false);
-    expect((await createManualTransaction({ ...input, date })).success).toBe(false);
+    expect((await log({ ...input, date })).success).toBe(false);
   }
 });
 
@@ -313,7 +318,7 @@ describe("what is written to the ledger", () => {
   // 100 / 3 = 33.333333333 shares, the 9 decimals the column keeps.
   test("an amount of money becomes shares", async () => {
     const input = { ticker: "TEST", companyName: "", type: "BUY", inputMode: "dollars", amount: 100, pricePerShare: 3, fee: 0, date: "2026-07-06" } as const;
-    expect((await createManualTransaction(input)).success).toBe(true);
+    expect((await log(input)).success).toBe(true);
     expect((await position()).shares).toBe(33.333333333);
   });
 
@@ -322,20 +327,20 @@ describe("what is written to the ledger", () => {
   test("a split changes the trades before its date and not the cost", async () => {
     trade("BUY", 10, "TEST", 300, "2026-07-06");
     trade("BUY", 1, "TEST", 100, "2026-07-08");
-    expect((await applyStockSplit("TEST", 3, "2026-07-08")).success).toBe(true);
+    expect((await applyStockSplit({ ticker: "TEST", newShares: 3, oldShares: 1, effectiveDate: "2026-07-08" }, randomUUID())).success).toBe(true);
     expect(await position()).toEqual({ shares: 31, costBasis: 3100 });
   });
 
   const row = { type: "BUY", ticker: "TEST", companyName: "", quantity: 2, price: 100, fee: 1.2, feeRaw: "1.25", date: "2026-07-06", currency: "USD" } satisfies ParsedRow;
 
   test("a statement counts with the fee that is printed on it", async () => {
-    await commitParsedTransactions([row], "statement.pdf");
+    await importRows([row]);
     expect(await position()).toEqual({ shares: 2, costBasis: 201.25 });
   });
 
   test("a statement with a price or a quantity of 0 is refused", async () => {
     for (const wrong of [{ price: 0 }, { quantity: 0 }, { quantity: -1 }]) {
-      expect((await commitParsedTransactions([row, { ...row, ...wrong }], "statement.pdf")).success).toBe(false);
+      expect((await importRows([row, { ...row, ...wrong }])).success).toBe(false);
     }
     expect((await getPortfolioHoldings()).data!.holdings).toEqual([]);
   });

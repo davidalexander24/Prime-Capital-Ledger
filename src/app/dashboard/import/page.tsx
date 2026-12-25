@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import { COUNTED } from "@/lib/ledgerTables";
 import prisma from "@/lib/prisma";
 
 import { ImportView } from "@/components/dashboard/import-view";
@@ -22,7 +23,7 @@ export default async function ImportPage() {
     orderBy: { createdAt: 'desc' },
     include: {
       _count: {
-        select: { transactions: true }
+        select: { transactions: { where: COUNTED } }
       }
     },
     take: 10,

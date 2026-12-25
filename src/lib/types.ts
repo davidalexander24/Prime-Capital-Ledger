@@ -19,13 +19,45 @@ export interface TransactionRecord {
   ticker: string;
   assetName: string;
   type: TransactionType;
+  // In today's shares.
   quantity: number;
   pricePerShare: number;
+  // As stored, before the splits after the trade. An edit starts from these.
+  asTraded: { quantity: number; pricePerShare: number };
   grossValue: number;
   totalFees: number;
   netValue: number;
   currency: string;
 }
+
+// A trade as it was entered, in the shares of its own day.
+export interface TradeDetails {
+  ticker: string;
+  assetName: string;
+  currency: string;
+  type: TransactionType;
+  date: string;
+  quantity: number;
+  pricePerShare: number;
+  fee: number;
+}
+
+// "3 new shares for 1 old". It counts until it is removed.
+export interface SplitDetails {
+  id: string;
+  ticker: string;
+  assetName: string;
+  newShares: number;
+  oldShares: number;
+  effectiveDate: string;
+  counts: boolean;
+}
+
+export type LedgerChange = { id: string; changedAt: string } & (
+  | { kind: "edited"; before: TradeDetails; after: TradeDetails }
+  | { kind: "removed"; before: TradeDetails }
+  | { kind: "split recorded" | "split removed"; split: SplitDetails }
+);
 
 export interface TopTradedAsset {
   ticker: string;

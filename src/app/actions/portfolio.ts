@@ -4,8 +4,19 @@ import prisma from "@/lib/prisma";
 import { Decimal, ratio } from "@/lib/ledger";
 import { getPortfolioToday } from "@/lib/portfolio";
 import { getCompanyNames } from "@/lib/requestData";
-import { getServerSession } from "next-auth";
-import { authOptions, getSessionUserId } from "@/lib/auth";
+import { getSessionUserId } from "@/lib/auth";
+import { tradeDateError } from "@/lib/dates";
+import { formatDate } from "@/lib/format";
+import {
+  asStored,
+  COUNTED,
+  forUser,
+  isFormId,
+  OUT_OF_DATE,
+  refuse,
+  writeLedger,
+  type WriteResult,
+} from "@/lib/ledgerTables";
 
 type ActionResponse<T> = {
   success: boolean;
@@ -125,55 +136,59 @@ export async function getPortfolioHoldings(): Promise<ActionResponse<PortfolioDa
   }
 }
 
-export async function applyStockSplit(
-  ticker: string,
-  splitRatio: number,
-  effectiveDateStr: string
-): Promise<ActionResponse<void>> {
-  try {
-    const session = await getServerSession(authOptions);
-    if (!session || !session.user) {
-      return { success: false, data: null, error: "Unauthorized" };
-    }
-    const userId = session.user.id;
+export interface StockSplitInput {
+  ticker: string;
+  // "3 new shares for 1 old". Two numbers, because 1 for 3 has no exact decimal.
+  newShares: number;
+  oldShares: number;
+  effectiveDate: string;
+}
 
-    if (!Number.isFinite(splitRatio) || splitRatio <= 0) {
-      return { success: false, data: null, error: "Split ratio must be a positive number." };
-    }
+// Records a split. It counts for every trade before its date, also one that is entered later, and is applied
+// when the ledger is read.
+export async function applyStockSplit(input: StockSplitInput, formId: string): Promise<WriteResult> {
+  return forUser(async (userId) => {
+    if (!isFormId(formId)) return OUT_OF_DATE;
 
-    const effectiveDate = new Date(effectiveDateStr);
-    if (Number.isNaN(effectiveDate.getTime())) {
-      return { success: false, data: null, error: "Invalid effective date." };
-    }
+    const positive = (n: unknown) => typeof n === "number" && n > 0 && n < 1e10;
+    if (!positive(input?.newShares) || !positive(input?.oldShares)) return refuse("Both share counts must be positive numbers.");
+    const newShares = asStored.quantity(input.newShares);
+    const oldShares = asStored.quantity(input.oldShares);
+    if (!newShares.gt(0) || !oldShares.gt(0)) return refuse("Both share counts must be positive numbers.");
+    if (newShares.eq(oldShares)) return refuse("A split changes the number of shares, so the two counts must differ.");
+    const problem = tradeDateError(input.effectiveDate, "split date");
+    if (problem) return refuse(problem);
 
-    const asset = await prisma.asset.findUnique({
-      where: { ticker }
-    });
-    if (!asset) return { success: false, data: null, error: "Asset not found" };
+    const asset = typeof input.ticker === "string" && (await prisma.asset.findUnique({ where: { ticker: input.ticker } }));
+    if (!asset) return refuse("Asset not found.");
+    const effectiveDate = asStored.date(input.effectiveDate);
+    const recorded = { success: true as const, message: "Stock split recorded." };
 
-    const transactions = await prisma.transaction.findMany({
-      where: {
-        userId,
-        assetId: asset.id,
-        date: { lt: effectiveDate },
+    return writeLedger(userId, async (tx) => {
+      if (await tx.stockSplit.findFirst({ where: { id: formId, userId } })) return recorded;
+      const existing = await tx.stockSplit.findFirst({ where: { userId, assetId: asset.id, effectiveDate, ...COUNTED } });
+      if (existing) {
+        const same = newShares.times(existing.oldShares).eq(oldShares.times(existing.newShares));
+        if (same) return recorded;
+        return refuse(
+          `A ${existing.newShares}-for-${existing.oldShares} split on ${formatDate(effectiveDate)} is already recorded. Remove it first.`
+        );
       }
+      await tx.stockSplit.create({ data: { id: formId, userId, assetId: asset.id, newShares, oldShares, effectiveDate } });
+      return recorded;
     });
+  });
+}
 
-    await prisma.$transaction(async (tx) => {
-      for (const t of transactions) {
-        await tx.transaction.update({
-          where: { id: t.id },
-          data: {
-            quantity: new Decimal(t.quantity).times(splitRatio),
-            executionPrice: new Decimal(t.executionPrice).div(splitRatio),
-          }
-        });
-      }
+export async function removeStockSplit(splitId: string): Promise<WriteResult> {
+  return forUser(async (userId) => {
+    if (typeof splitId !== "string") return OUT_OF_DATE;
+
+    return writeLedger(userId, async (tx) => {
+      const split = await tx.stockSplit.findFirst({ where: { id: splitId, userId }, include: { correction: true } });
+      if (!split) return refuse("Stock split not found.");
+      if (!split.correction) await tx.correction.create({ data: { userId, splitId } });
+      return { success: true, message: "Stock split removed." };
     });
-
-    return { success: true, data: null, error: null };
-  } catch (error) {
-    console.error("Error applying stock split:", error);
-    return { success: false, data: null, error: "Failed to apply stock split." };
-  }
+  });
 }

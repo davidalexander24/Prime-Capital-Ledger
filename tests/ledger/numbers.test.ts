@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -69,6 +70,10 @@ const portfolio = async () => (await getPortfolioHoldings()).data!;
 
 const pointOn = async (date: string) =>
   (await buildPortfolioTimeline(USER)).valuationSeries.find((p) => p.date === date)!;
+
+// Every form has an id of its own.
+const log = (input: LogTransactionInput) => createManualTransaction(input, randomUUID());
+const importRows = (rows: ParsedRow[]) => commitParsedTransactions(rows, "statement.pdf", randomUUID());
 
 const row = (type: "BUY" | "SELL", quantity: number, price: number, date: string): ParsedRow => ({
   type,
@@ -268,7 +273,7 @@ describe("d. trades of one day replay in the order they were entered", () => {
   // earns 10 x (200 - 150) = 500. The other order would earn 1,000.
   test("the rows of one statement keep the order of the statement", async () => {
     trade("BUY", 10, "TEST", 100, "2026-07-06");
-    await commitParsedTransactions([row("BUY", 10, 200, "2026-07-07"), row("SELL", 10, 200, "2026-07-07")], "statement.pdf");
+    await importRows([row("BUY", 10, 200, "2026-07-07"), row("SELL", 10, 200, "2026-07-07")]);
     expect((await portfolio()).realizedByCurrency.USD).toBe(500);
   });
 
@@ -375,12 +380,12 @@ describe("h. two identical fills are two trades", () => {
   beforeEach(() => now("2026-07-08T06:00:00Z"));
 
   test("a statement with the same fill twice adds both", async () => {
-    expect(await commitParsedTransactions(statement, "statement.pdf")).toMatchObject({ imported: 2, skipped: 0 });
+    expect(await importRows(statement)).toMatchObject({ imported: 2, skipped: 0 });
   });
 
   test("importing that statement again adds none, so the ledger holds 2", async () => {
-    await commitParsedTransactions(statement, "statement.pdf");
-    await commitParsedTransactions(statement, "statement.pdf");
+    await importRows(statement);
+    await importRows(statement);
     expect(storedTrades()).toBe(2);
   });
 });
@@ -430,24 +435,24 @@ describe("j. a trade has a possible date", () => {
   });
 
   test.each(["0100-01-01", "1969-12-31", "2026-07-09", "2099-01-01", "+020226-07-06"])("%s is refused in the form", async (date) => {
-    const { success } = await createManualTransaction(manual(date));
+    const { success } = await log(manual(date));
     expect({ success, stored: storedTrades() }).toEqual({ success: false, stored: 0 });
   });
 
   test("today and 1 January 1970 are accepted", async () => {
-    await createManualTransaction(manual("2026-07-08"));
-    await createManualTransaction(manual("1970-01-01"));
+    await log(manual("2026-07-08"));
+    await log(manual("1970-01-01"));
     expect(storedTrades()).toBe(2);
   });
 
   test("the date is the one in Jakarta, where 9 July starts at 17:00 UTC on the 8th", async () => {
     now("2026-07-08T17:00:00Z");
-    expect((await createManualTransaction(manual("2026-07-09"))).success).toBe(true);
+    expect((await log(manual("2026-07-09"))).success).toBe(true);
   });
 
   test("a statement with one impossible date is refused as a whole", async () => {
     const rows = [row("BUY", 1, 100, "2026-07-06"), row("BUY", 1, 100, "0100-01-01")];
-    const { success } = await commitParsedTransactions(rows, "statement.pdf");
+    const { success } = await importRows(rows);
     expect({ success, stored: storedTrades() }).toEqual({ success: false, stored: 0 });
   });
 

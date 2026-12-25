@@ -31,6 +31,7 @@ export interface EditTransactionData {
   ticker: string;
   companyName: string;
   type: "BUY" | "SELL";
+  // In the shares of the day of the trade.
   quantity: number;
   pricePerShare: number;
   totalFees: number;
@@ -81,6 +82,8 @@ function LogTransactionForm({
       ? new Date(editData.executedAt).toISOString().slice(0, 10)
       : todayInJakarta()
   );
+  // The new trade takes this id, so sending the form twice saves it once.
+  const [formId] = useState(() => crypto.randomUUID());
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [statusMsg, setStatusMsg] = useState("");
 
@@ -119,12 +122,13 @@ function LogTransactionForm({
     try {
       const res = isEditMode
         ? await updateTransaction(editData!.id, input)
-        : await createManualTransaction(input);
+        : await createManualTransaction(input, formId);
 
+      // After a refusal too: the page may be showing a trade that has changed.
+      router.refresh();
       if (res.success) {
         setStatus("success");
         setStatusMsg(res.message);
-        router.refresh();
         setTimeout(() => onClose(), 1200);
       } else {
         setStatus("error");

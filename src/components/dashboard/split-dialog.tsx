@@ -7,14 +7,18 @@ import { applyStockSplit } from "@/app/actions/portfolio";
 import { AppDialog, AppDialogBody, AppDialogClose, AppDialogFooter } from "@/components/app/app-dialog";
 import { RowMenu, RowMenuItem } from "@/components/app/row-menu";
 import { appButton, fieldInput, fieldLabel, notice } from "@/components/app/styles";
+import { todayInJakarta } from "@/lib/dates";
 import { cn } from "@/lib/utils";
 
 function SplitDialog({
+  formId,
   ticker,
   open,
   onOpenChange,
   returnFocusRef,
 }: {
+  // The split takes this id, so sending the form twice records it once.
+  formId: string;
   ticker: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -34,12 +38,12 @@ function SplitDialog({
     setLoading(true);
     setError(null);
     try {
-      const res = await applyStockSplit(ticker, parsedRatio, date);
+      const res = await applyStockSplit({ ticker, newShares: parsedRatio, oldShares: 1, effectiveDate: date }, formId);
+      router.refresh();
       if (res.success) {
         onOpenChange(false);
-        router.refresh();
       } else {
-        setError(res.error ?? "Failed to apply stock split.");
+        setError(res.message);
       }
     } catch {
       setError("Something went wrong. Please try again.");
@@ -84,6 +88,7 @@ function SplitDialog({
             id="split-date"
             type="date"
             value={date}
+            max={todayInJakarta()}
             onChange={(e) => setDate(e.target.value)}
             className={cn(fieldInput, "[color-scheme:dark]")}
           />
@@ -115,8 +120,9 @@ function SplitDialog({
 // of a chip on every row.
 export function HoldingActions({ ticker, className }: { ticker: string; className?: string }) {
   const [splitOpen, setSplitOpen] = useState(false);
-  // Remounting the dialog on each open clears the last attempt's values.
-  const [session, setSession] = useState(0);
+  // A new id on each open, which also remounts the dialog and clears the last
+  // attempt's values.
+  const [formId, setFormId] = useState("");
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   return (
@@ -125,7 +131,7 @@ export function HoldingActions({ ticker, className }: { ticker: string; classNam
         <RowMenuItem
           icon={<Scissors />}
           onSelect={() => {
-            setSession((s) => s + 1);
+            setFormId(crypto.randomUUID());
             setSplitOpen(true);
           }}
         >
@@ -133,7 +139,8 @@ export function HoldingActions({ ticker, className }: { ticker: string; classNam
         </RowMenuItem>
       </RowMenu>
       <SplitDialog
-        key={session}
+        key={formId}
+        formId={formId}
         ticker={ticker}
         open={splitOpen}
         onOpenChange={setSplitOpen}
