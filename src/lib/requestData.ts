@@ -6,6 +6,7 @@ import { COUNTED } from "@/lib/ledgerTables";
 import { converter, replay, type Replay, type ToBase, type Trade } from "@/lib/ledger";
 import { getHistoricalPrices, getUsdIdrRate } from "@/lib/marketData";
 import { inTodaysShares } from "@/lib/splits";
+import type { RecordedSplit } from "@/lib/types";
 
 // Request-scoped memoization. React's cache() dedupes these across every
 // server function invoked during a single page render, so the dashboard's
@@ -25,17 +26,31 @@ export function historyStart(firstTrade: string): string {
   return day > FIRST_TRADE_DAY ? day : FIRST_TRADE_DAY;
 }
 
+// Every split that counts.
+const getSplits = cache((userId: string) =>
+  prisma.stockSplit.findMany({ where: { userId, ...COUNTED }, include: { asset: true } })
+);
+
+// The same for the forms, which say what an older trade is in today's shares.
+export async function getRecordedSplits(userId: string): Promise<RecordedSplit[]> {
+  return (await getSplits(userId)).map((s) => ({
+    ticker: s.asset.ticker,
+    newShares: s.newShares.toNumber(),
+    oldShares: s.oldShares.toNumber(),
+    effectiveDate: dayOf(s.effectiveDate),
+  }));
+}
+
 // Every trade that counts, with its asset, in the order the trades were made
 // and entered. Dates have no time, so the entry order decides within one.
 export const getLedger = cache(async (userId: string) => {
-  const where = { userId, ...COUNTED };
   const [trades, splits] = await Promise.all([
     prisma.transaction.findMany({
-      where,
+      where: { userId, ...COUNTED },
       include: { asset: true },
       orderBy: [{ date: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     }),
-    prisma.stockSplit.findMany({ where }),
+    getSplits(userId),
   ]);
   return trades.map((trade) => inTodaysShares(trade, splits));
 });

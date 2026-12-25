@@ -20,7 +20,7 @@ import {
   ReceiptText,
   XCircle,
 } from "lucide-react";
-import type { TransactionRecord } from "@/lib/types";
+import type { RecordedSplit, TransactionRecord } from "@/lib/types";
 import {
   LogTransactionDialog,
   type EditTransactionData,
@@ -36,6 +36,7 @@ import { cn } from "@/lib/utils";
 
 interface TransactionTableProps {
   data: TransactionRecord[];
+  splits: RecordedSplit[];
   title?: string;
   subtitle?: string;
   // Dashboard preview: link to the full ledger instead of an entry count.
@@ -62,12 +63,12 @@ function RowActions({
   tx,
   className,
   onEdit,
-  onDelete,
+  onRemove,
 }: {
   tx: TransactionRecord;
   className?: string;
   onEdit: (trigger: HTMLElement | null) => void;
-  onDelete: (trigger: HTMLElement | null) => void;
+  onRemove: (trigger: HTMLElement | null) => void;
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const label = `Actions for ${tx.type.toLowerCase()} of ${tx.ticker.replace(".JK", "")} on ${formatDate(tx.executedAt)}`;
@@ -76,8 +77,8 @@ function RowActions({
       <RowMenuItem icon={<Pencil />} onSelect={() => onEdit(triggerRef.current)}>
         Edit
       </RowMenuItem>
-      <RowMenuItem icon={<Trash2 />} tone="danger" onSelect={() => onDelete(triggerRef.current)}>
-        Delete
+      <RowMenuItem icon={<Trash2 />} tone="danger" onSelect={() => onRemove(triggerRef.current)}>
+        Remove
       </RowMenuItem>
     </RowMenu>
   );
@@ -85,6 +86,7 @@ function RowActions({
 
 export function TransactionTable({
   data,
+  splits,
   title = "Transaction history",
   subtitle = "Buy and sell ledger entries",
   viewAllHref,
@@ -92,10 +94,10 @@ export function TransactionTable({
 }: TransactionTableProps) {
   const router = useRouter();
   const [editTarget, setEditTarget] = useState<EditTransactionData | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<TransactionRecord | null>(null);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  // The row menu that opened the edit or delete dialog gets focus back on close.
+  const [removeTarget, setRemoveTarget] = useState<TransactionRecord | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  // The row menu that opened the edit or remove dialog gets focus back on close.
   const returnFocusRef = useRef<HTMLElement | null>(null);
 
   function handleEdit(tx: TransactionRecord, trigger: HTMLElement | null) {
@@ -103,28 +105,28 @@ export function TransactionTable({
     setEditTarget(toEditData(tx));
   }
 
-  function handleDelete(tx: TransactionRecord, trigger: HTMLElement | null) {
+  function handleRemove(tx: TransactionRecord, trigger: HTMLElement | null) {
     returnFocusRef.current = trigger;
-    setDeleteError(null);
-    setDeleteTarget(tx);
+    setRemoveError(null);
+    setRemoveTarget(tx);
   }
 
-  async function confirmDelete() {
-    if (!deleteTarget) return;
-    setDeleting(true);
-    setDeleteError(null);
+  async function confirmRemove() {
+    if (!removeTarget) return;
+    setRemoving(true);
+    setRemoveError(null);
     try {
-      const res = await removeTransaction(deleteTarget.id);
+      const res = await removeTransaction(removeTarget.id);
       router.refresh();
       if (res.success) {
-        setDeleteTarget(null);
+        setRemoveTarget(null);
       } else {
-        setDeleteError(res.message);
+        setRemoveError(res.message);
       }
     } catch {
-      setDeleteError("Something went wrong. Please try again.");
+      setRemoveError("Something went wrong. Please try again.");
     } finally {
-      setDeleting(false);
+      setRemoving(false);
     }
   }
 
@@ -182,7 +184,7 @@ export function TransactionTable({
                     <RowActions
                       tx={tx}
                       onEdit={(trigger) => handleEdit(tx, trigger)}
-                      onDelete={(trigger) => handleDelete(tx, trigger)}
+                      onRemove={(trigger) => handleRemove(tx, trigger)}
                     />
                   </div>
                 </div>
@@ -245,7 +247,7 @@ export function TransactionTable({
                         tx={tx}
                         className={cn("ml-auto", rowMenuReveal)}
                         onEdit={(trigger) => handleEdit(tx, trigger)}
-                        onDelete={(trigger) => handleDelete(tx, trigger)}
+                        onRemove={(trigger) => handleRemove(tx, trigger)}
                       />
                     </TableCell>
                   </TableRow>
@@ -262,53 +264,55 @@ export function TransactionTable({
           if (!o) setEditTarget(null);
         }}
         editData={editTarget}
+        splits={splits}
         returnFocusRef={returnFocusRef}
       />
 
       <AppDialog
         size="sm"
-        open={!!deleteTarget}
+        open={!!removeTarget}
         onOpenChange={(o) => {
           if (!o) {
-            setDeleteTarget(null);
-            setDeleteError(null);
+            setRemoveTarget(null);
+            setRemoveError(null);
           }
         }}
-        locked={deleting}
+        locked={removing}
         returnFocusRef={returnFocusRef}
         icon={
           <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-loss-wash text-loss">
             <AlertTriangle className="size-4" />
           </div>
         }
-        title="Delete transaction?"
+        title="Remove transaction?"
         description={
-          deleteTarget ? (
+          removeTarget ? (
             <>
-              This removes the <span className="font-semibold text-fg-2">{deleteTarget.type}</span> of{" "}
+              The <span className="font-semibold text-fg-2">{removeTarget.type}</span> of{" "}
               <span className="font-semibold text-fg-2">
-                {formatQuantity(deleteTarget.quantity)} × {deleteTarget.ticker.replace(".JK", "")}
+                {formatQuantity(removeTarget.quantity)} × {removeTarget.ticker.replace(".JK", "")}
               </span>{" "}
-              on {formatDate(deleteTarget.executedAt)}. This can&apos;t be undone.
+              on {formatDate(removeTarget.executedAt)} no longer counts in any number. The ledger keeps it, and you find
+              it under Changes on the Transactions page.
             </>
           ) : null
         }
       >
-        {deleteError && (
+        {removeError && (
           <AppDialogBody>
             <div role="alert" className={notice({ tone: "error" })}>
               <XCircle className="size-3.5 shrink-0" />
-              {deleteError}
+              {removeError}
             </div>
           </AppDialogBody>
         )}
         <AppDialogFooter>
-          <AppDialogClose disabled={deleting} className={appButton({ tone: "secondary" })}>
+          <AppDialogClose disabled={removing} className={appButton({ tone: "secondary" })}>
             Cancel
           </AppDialogClose>
-          <button type="button" onClick={confirmDelete} disabled={deleting} className={appButton({ tone: "sell" })}>
-            {deleting ? <Loader2 className="animate-spin" /> : <Trash2 />}
-            Delete
+          <button type="button" onClick={confirmRemove} disabled={removing} className={appButton({ tone: "sell" })}>
+            {removing ? <Loader2 className="animate-spin" /> : <Trash2 />}
+            Remove
           </button>
         </AppDialogFooter>
       </AppDialog>

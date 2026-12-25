@@ -4,11 +4,13 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 
 import { TransactionTable } from "@/components/dashboard/transaction-table";
+import { ChangesCard } from "@/components/dashboard/changes-card";
 import { LogTransactionDialog } from "@/components/dashboard/log-transaction-dialog";
 import { getTransactions } from "@/app/actions/transactions";
 import { currencyForTicker } from "@/lib/currency";
 import { Decimal } from "@/lib/ledger";
-import { getReplayedLedger } from "@/lib/requestData";
+import { getLedgerChanges } from "@/lib/ledgerChanges";
+import { getRecordedSplits, getReplayedLedger } from "@/lib/requestData";
 import { formatMoney } from "@/lib/format";
 import { ArrowLeftRight } from "lucide-react";
 
@@ -22,9 +24,11 @@ export default async function TransactionsPage() {
     redirect("/login");
   }
 
-  const [res, { baseCurrency, toBase }] = await Promise.all([
+  const [res, { baseCurrency, toBase }, splits, changes] = await Promise.all([
     getTransactions(),
     getReplayedLedger(session.user.id),
+    getRecordedSplits(session.user.id),
+    getLedgerChanges(session.user.id),
   ]);
   const transactions = res.data ?? [];
 
@@ -44,11 +48,11 @@ export default async function TransactionsPage() {
             Transactions
           </h1>
           <p className="mt-1 text-[13px] text-fg-4">
-            Complete history of all buy and sell ledger entries.
+            Every buy and sell that counts, in today&apos;s shares. Earlier versions and removed trades are under Changes.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <LogTransactionDialog />
+          <LogTransactionDialog splits={splits} />
         </div>
       </div>
 
@@ -90,7 +94,13 @@ export default async function TransactionsPage() {
         </div>
       </div>
 
-      <TransactionTable data={transactions} emptyAction={<LogTransactionDialog triggerLabel="Log your first trade" />} />
+      <TransactionTable
+        data={transactions}
+        splits={splits}
+        emptyAction={<LogTransactionDialog splits={splits} triggerLabel="Log your first trade" />}
+      />
+
+      <ChangesCard changes={changes} />
     </div>
   );
 }

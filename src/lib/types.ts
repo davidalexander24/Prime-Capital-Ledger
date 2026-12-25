@@ -53,6 +53,9 @@ export interface SplitDetails {
   counts: boolean;
 }
 
+// What the forms need to know of a split that counts.
+export type RecordedSplit = Pick<SplitDetails, "ticker" | "newShares" | "oldShares" | "effectiveDate">;
+
 export type LedgerChange = { id: string; changedAt: string } & (
   | { kind: "edited"; before: TradeDetails; after: TradeDetails }
   | { kind: "removed"; before: TradeDetails }

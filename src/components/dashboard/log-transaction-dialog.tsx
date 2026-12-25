@@ -20,7 +20,8 @@ import {
 } from "@/app/actions/logTransaction";
 import { currencyForTicker } from "@/lib/currency";
 import { FIRST_TRADE_DAY, todayInJakarta } from "@/lib/dates";
-import { formatMoney } from "@/lib/format";
+import { formatDate, formatMoney, formatQuantity, formatSplit } from "@/lib/format";
+import type { RecordedSplit } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { AppDialog, AppDialogBody, AppDialogClose, AppDialogFooter } from "@/components/app/app-dialog";
 import { appButton, fieldInput, fieldLabel, notice } from "@/components/app/styles";
@@ -42,17 +43,24 @@ interface LogTransactionDialogProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   editData?: EditTransactionData | null;
+  // The user's splits, for a trade from before one of them.
+  splits: RecordedSplit[];
   // Label of the trigger button in uncontrolled mode.
   triggerLabel?: string;
   // Controlled mode has no trigger; focus returns here on close.
   returnFocusRef?: React.RefObject<HTMLElement | null>;
 }
 
+// On a phone the answer to the form lands below the part that is on the screen.
+const scrollToAnswer = (answer: HTMLElement | null) => answer?.scrollIntoView({ block: "nearest" });
+
 function LogTransactionForm({
   editData,
+  splits,
   onClose,
 }: {
   editData?: EditTransactionData | null;
+  splits: RecordedSplit[];
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -104,6 +112,12 @@ function LogTransactionForm({
   const moneySymbol = currency === "IDR" ? "Rp" : "$";
   const moneyInputPadding = currency === "IDR" ? "pl-9" : "pl-7";
 
+  // A trade is entered in the shares of its own day, and splits after that day are counted in when it is read.
+  const laterSplits = splits
+    .filter((s) => s.ticker === selectedAsset?.ticker && date !== "" && s.effectiveDate > date)
+    .sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate));
+  const sharesPerShare = laterSplits.reduce((all, s) => (all * s.newShares) / s.oldShares, 1);
+
   async function handleSubmit() {
     if (!selectedAsset || parsedAmount <= 0 || parsedPrice <= 0) return;
 
@@ -151,7 +165,8 @@ function LogTransactionForm({
 
   return (
     <>
-      <AppDialogBody scroll={false} className="flex flex-col gap-5">
+      {/* The ticker list needs room outside the body, and is only there until a ticker is picked. */}
+      <AppDialogBody scroll={!!selectedAsset} className="flex flex-col gap-5">
         <div className="flex flex-col gap-1.5">
           <span className={fieldLabel}>Transaction type</span>
           <div className="grid grid-cols-2 gap-2">
@@ -276,6 +291,13 @@ function LogTransactionForm({
             onChange={(e) => setDate(e.target.value)}
             className={cn(fieldInput, "[color-scheme:dark]")}
           />
+          {laterSplits.length > 0 && (
+            <p className="text-[12px] text-fg-4">
+              Enter the shares and the price of that day. The{" "}
+              {laterSplits.map((s) => `${formatSplit(s)} split on ${formatDate(s.effectiveDate)}`).join(" and the ")}{" "}
+              {laterSplits.length === 1 ? "is" : "are"} counted in for you.
+            </p>
+          )}
         </div>
 
         {parsedAmount > 0 && parsedPrice > 0 && (
@@ -302,18 +324,26 @@ function LogTransactionForm({
                 <span className="font-semibold text-fg-3">Net total</span>
                 <span className="font-semibold text-fg-1">{formatMoney(netTotal, currency)}</span>
               </div>
+              {laterSplits.length > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-fg-4">In today&apos;s shares</span>
+                  <span className="font-medium text-fg-2">
+                    {formatQuantity(derivedShares * sharesPerShare)} at {formatMoney(parsedPrice / sharesPerShare, currency)}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         )}
 
         {status === "success" && (
-          <div role="status" className={notice({ tone: "success" })}>
+          <div ref={scrollToAnswer} role="status" className={notice({ tone: "success" })}>
             <CheckCircle2 className="size-3.5 shrink-0" />
             {statusMsg}
           </div>
         )}
         {status === "error" && (
-          <div role="alert" className={notice({ tone: "error" })}>
+          <div ref={scrollToAnswer} role="alert" className={notice({ tone: "error" })}>
             <XCircle className="size-3.5 shrink-0" />
             {statusMsg}
           </div>
@@ -346,6 +376,7 @@ export function LogTransactionDialog({
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
   editData,
+  splits,
   triggerLabel = "Log transaction",
   returnFocusRef,
 }: LogTransactionDialogProps) {
@@ -363,7 +394,7 @@ export function LogTransactionDialog({
       onOpenChange={setOpen}
       returnFocusRef={returnFocusRef}
       title={editData ? "Edit transaction" : "Log transaction"}
-      description={editData ? "Change the details of this trade." : "Record a buy or sell by hand."}
+      description={editData ? "The ledger keeps the version from before, under Changes." : "Record a buy or sell by hand."}
       trigger={
         // Only the header button opens it in uncontrolled mode; the table
         // opens it controlled for edits.
@@ -383,7 +414,7 @@ export function LogTransactionDialog({
         }
       }}
     >
-      <LogTransactionForm key={editData?.id ?? "new"} editData={editData} onClose={() => setOpen(false)} />
+      <LogTransactionForm key={editData?.id ?? "new"} editData={editData} splits={splits} onClose={() => setOpen(false)} />
     </AppDialog>
   );
 }
