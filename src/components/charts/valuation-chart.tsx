@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -106,37 +106,31 @@ function ActiveDay({ onChange }: { onChange: (day: string | null) => void }) {
   return null;
 }
 
-export function ValuationChart({ data, currency }: ValuationChartProps) {
-  const [period, setPeriod] = useState<PeriodId>("ALL");
-  const [activeDay, setActiveDay] = useState<string | null>(null);
+// Recharts ends the tooltip when the mouse leaves, but not when a finger is
+// lifted, so that is passed on as a mouse leaving. It waits for the next frame
+// because the last move is handled in one too.
+function endTouch(event: React.TouchEvent<HTMLElement>) {
+  const chart = event.currentTarget.querySelector(".recharts-wrapper");
+  requestAnimationFrame(() =>
+    chart?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }))
+  );
+}
 
-  const { points: sliced, opening } = useMemo(() => sliceByPeriod(data, period), [data, period]);
-  const hasData = sliced.length > 1;
-
-  const startPoint = sliced[0];
-  const endPoint = sliced[sliced.length - 1];
-  const pointedAt = activeDay === null ? undefined : sliced.find((p) => p.date === activeDay);
-  const activePoint = pointedAt ?? endPoint;
-
-  const activeValue = activePoint?.totalMarketValue ?? 0;
-  const { amount: change, percent: changePct } = changeBetween(opening, activePoint);
-  const isUp = change >= 0;
-  const accentColor = isUp
-    ? "text-gain"
-    : "text-loss";
-
+// The chart apart from the header, and memoized: a new render replaces the SVG
+// under the pointer, and a touch ends with the element it started on.
+const Plot = memo(function Plot({
+  points,
+  currency,
+  onActiveDay,
+}: {
+  points: PortfolioValuationPoint[];
+  currency: string;
+  onActiveDay: (day: string | null) => void;
+}) {
   const { yDomain, yTicks, baseValue, formatYAxis } = useMemo(() => {
-    if (!hasData) {
-      return {
-        yDomain: ["auto", "auto"] as const,
-        yTicks: undefined,
-        baseValue: 0,
-        formatYAxis: axisValueFormatter(0, 0),
-      };
-    }
     let minVal = Infinity;
     let maxVal = -Infinity;
-    for (const p of sliced) {
+    for (const p of points) {
       const lo = Math.min(p.totalMarketValue, p.totalCostBasis);
       const hi = Math.max(p.totalMarketValue, p.totalCostBasis);
       if (lo < minVal) minVal = lo;
@@ -154,12 +148,105 @@ export function ValuationChart({ data, currency }: ValuationChartProps) {
       baseValue: floor,
       formatYAxis: axisValueFormatter(floor, ceiling),
     };
-  }, [sliced, hasData]);
+  }, [points]);
 
   // A year or more of data puts ticks over a month apart, so "Apr '25" is
   // unambiguous; shorter ranges keep day labels.
-  const yearScale =
-    hasData && Date.parse(endPoint.date) - Date.parse(startPoint.date) >= 365 * 86_400_000;
+  const yearScale = Date.parse(points[points.length - 1].date) - Date.parse(points[0].date) >= 365 * 86_400_000;
+
+  return (
+    <ResponsiveContainer width="100%" height={280}>
+      <AreaChart
+        data={points}
+        margin={{ top: 8, right: 16, left: 8, bottom: 0 }}
+      >
+        <ActiveDay onChange={onActiveDay} />
+        <defs>
+          <linearGradient id="gradientMarket" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--brand)" stopOpacity={0.2} />
+            <stop offset="100%" stopColor="var(--brand)" stopOpacity={0} />
+          </linearGradient>
+        </defs>
+        <CartesianGrid
+          strokeDasharray="3 3"
+          vertical={false}
+          stroke="var(--line-soft)"
+        />
+        <XAxis
+          dataKey="date"
+          tickFormatter={(value: string) => formatAxisDate(value, yearScale)}
+          axisLine={false}
+          tickLine={false}
+          tick={{ fontSize: 11, fill: "var(--fg-4)" }}
+          interval="preserveStartEnd"
+          minTickGap={60}
+        />
+        <YAxis
+          ticks={yTicks}
+          tickFormatter={formatYAxis}
+          axisLine={false}
+          tickLine={false}
+          tick={{ fontSize: 11, fill: "var(--fg-4)" }}
+          width={52}
+          domain={yDomain}
+        />
+        <Tooltip
+          content={<CustomTooltip currency={currency} />}
+          cursor={{
+            stroke: "var(--line-strong)",
+            strokeWidth: 1,
+            strokeDasharray: "4 4",
+          }}
+        />
+        <Area
+          type="monotone"
+          dataKey="totalCostBasis"
+          stroke="var(--cost)"
+          strokeWidth={1.5}
+          fill="none"
+          dot={false}
+          activeDot={false}
+          baseValue={baseValue}
+          isAnimationActive={false}
+        />
+        <Area
+          type="monotone"
+          dataKey="totalMarketValue"
+          stroke="var(--brand)"
+          strokeWidth={2}
+          fill="url(#gradientMarket)"
+          dot={false}
+          activeDot={{
+            r: 4,
+            fill: "var(--brand)",
+            stroke: "var(--surface)",
+            strokeWidth: 2,
+          }}
+          baseValue={baseValue}
+          isAnimationActive={false}
+        />
+      </AreaChart>
+    </ResponsiveContainer>
+  );
+});
+
+export function ValuationChart({ data, currency }: ValuationChartProps) {
+  const [period, setPeriod] = useState<PeriodId>("ALL");
+  const [activeDay, setActiveDay] = useState<string | null>(null);
+
+  const { points: sliced, opening } = useMemo(() => sliceByPeriod(data, period), [data, period]);
+  const hasData = sliced.length > 1;
+
+  const endPoint = sliced[sliced.length - 1];
+  const pointedAt = activeDay === null ? undefined : sliced.find((p) => p.date === activeDay);
+  const activePoint = pointedAt ?? endPoint;
+
+  const activeValue = activePoint?.totalMarketValue ?? 0;
+  const { amount: change, percent: changePct } = changeBetween(opening, activePoint);
+  const isUp = change >= 0;
+  const accentColor = isUp
+    ? "text-gain"
+    : "text-loss";
 
   const currentLabel = PERIODS.find((p) => p.id === period)?.longLabel ?? "";
 
@@ -177,7 +264,8 @@ export function ValuationChart({ data, currency }: ValuationChartProps) {
             <span className={`text-[12px] font-medium tabular-nums ${accentColor}`}>
               {formatMoney(change, currency, { signed: true })} ({formatPercent(changePct, { signed: true })})
             </span>
-            <span className="text-[11px] text-fg-4">
+            {/* On its own line on a phone, so a longer text never moves the chart. */}
+            <span className="basis-full text-[11px] text-fg-4 sm:basis-auto">
               {pointedAt ? formatDate(pointedAt.date) : currentLabel}
             </span>
           </div>
@@ -194,80 +282,9 @@ export function ValuationChart({ data, currency }: ValuationChartProps) {
         </div>
       </div>
 
-      <div className="px-2 py-4">
+      <div className="px-2 py-4" onTouchEnd={endTouch} onTouchCancel={endTouch}>
         {hasData ? (
-          <ResponsiveContainer width="100%" height={280}>
-            <AreaChart
-              data={sliced}
-              margin={{ top: 8, right: 16, left: 8, bottom: 0 }}
-            >
-              <ActiveDay onChange={setActiveDay} />
-              <defs>
-                <linearGradient id="gradientMarket" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="var(--brand)" stopOpacity={0.2} />
-                  <stop offset="100%" stopColor="var(--brand)" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid
-                strokeDasharray="3 3"
-                vertical={false}
-                stroke="var(--line-soft)"
-              />
-              <XAxis
-                dataKey="date"
-                tickFormatter={(value: string) => formatAxisDate(value, yearScale)}
-                axisLine={false}
-                tickLine={false}
-                tick={{ fontSize: 11, fill: "var(--fg-4)" }}
-                interval="preserveStartEnd"
-                minTickGap={60}
-              />
-              <YAxis
-                ticks={yTicks}
-                tickFormatter={formatYAxis}
-                axisLine={false}
-                tickLine={false}
-                tick={{ fontSize: 11, fill: "var(--fg-4)" }}
-                width={52}
-                domain={yDomain}
-              />
-              <Tooltip
-                content={<CustomTooltip currency={currency} />}
-                cursor={{
-                  stroke: "var(--line-strong)",
-                  strokeWidth: 1,
-                  strokeDasharray: "4 4",
-                }}
-              />
-              <Area
-                type="monotone"
-                dataKey="totalCostBasis"
-                stroke="var(--cost)"
-                strokeWidth={1.5}
-                fill="none"
-                dot={false}
-                activeDot={false}
-                baseValue={baseValue}
-                isAnimationActive={false}
-              />
-              <Area
-                type="monotone"
-                dataKey="totalMarketValue"
-                stroke="var(--brand)"
-                strokeWidth={2}
-                fill="url(#gradientMarket)"
-                dot={false}
-                activeDot={{
-                  r: 4,
-                  fill: "var(--brand)",
-                  stroke: "var(--surface)",
-                  strokeWidth: 2,
-                }}
-                baseValue={baseValue}
-                isAnimationActive={false}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
+          <Plot points={sliced} currency={currency} onActiveDay={setActiveDay} />
         ) : (
           <div className="flex h-70 items-center justify-center px-6 text-center">
             <p className="text-[12px] text-fg-4">

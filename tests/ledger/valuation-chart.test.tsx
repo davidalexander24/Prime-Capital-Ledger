@@ -94,6 +94,25 @@ describe("the number above the valuation chart", () => {
     expect(header()).toBe("Rp900+Rp100 (+12.50%)22 Jun 2026");
   });
 
+  // A touch belongs to the element it started on, so that one has to survive the
+  // header changing. And Recharts keeps the day after a touch by itself.
+  test("follows a finger and goes back when it is lifted", async () => {
+    await render("USD");
+    const area = host.querySelector(".recharts-area-area")!;
+    const touch = (type: string, x?: number) =>
+      send(
+        area,
+        Object.assign(new Event(type, { bubbles: true }), { touches: x === undefined ? [] : [{ clientX: x, clientY: 100 }] })
+      );
+    await touch("touchstart", at(1, 6));
+    await touch("touchmove", at(2, 6));
+    expect(header()).toBe("$600.00+$200.00 (+20.00%)10 Jun 2026");
+    await touch("touchmove", at(4, 6));
+    expect(header()).toBe("$900.00+$200.00 (+15.38%)22 Jun 2026");
+    await touch("touchend");
+    expect(header()).toBe("$720.00+$20.00 (+1.54%)All time");
+  });
+
   test("follows the arrow keys", async () => {
     await render("USD");
     const surface = host.querySelector<SVGElement>(".recharts-surface")!;
