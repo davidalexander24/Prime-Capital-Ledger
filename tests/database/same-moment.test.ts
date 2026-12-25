@@ -23,7 +23,11 @@ vi.mock("@/lib/auth", async () => {
 describe.skipIf(!serverUrl)("at the same moment", () => {
   let user: string;
 
-  beforeAll(() => createDatabase(), 60_000);
+  beforeAll(async () => {
+    await createDatabase();
+    // Opens every connection of the pool. Otherwise the first request is done before the others have one.
+    await Promise.all(Array.from({ length: 20 }, () => prisma.$queryRaw`SELECT pg_sleep(0.2)::text`));
+  }, 60_000);
   afterAll(dropDatabase);
   beforeEach(async () => {
     user = randomUUID();
