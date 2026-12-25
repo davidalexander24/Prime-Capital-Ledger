@@ -152,15 +152,12 @@ export async function parsePdfTransactions(
         const priceRaw = m[3].replace(/,/g, "");
         const quantityRaw = m[4].replace(/,/g, "");
         const feeRaw = m[5].replace(/,/g, "");
-        const totalRaw = m[6].replace(/,/g, "");
 
         const price = Number(priceRaw);
         const quantity = Number(quantityRaw);
-        const total = Number(totalRaw);
-
-        const fee = type === "BUY"
-          ? total - (quantity * price)
-          : (quantity * price) - total;
+        // The total is rounded to the cent, so a fee worked out from it can differ
+        // from the one that is charged and saved.
+        const fee = Number(feeRaw);
 
         if (!Number.isFinite(quantity) || !Number.isFinite(price)) continue;
         if (!(quantity > 0) || !(price > 0)) continue;
