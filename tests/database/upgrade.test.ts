@@ -145,7 +145,26 @@ describe.skipIf(!serverUrl)("a database from before append-only", () => {
     expect(edited.length).toBeGreaterThan(80);
     const versions = new Set(edited.map((c) => c.replacementId));
 
+    // The app refuses a split that makes a trade larger than its columns. One that got in another way must not keep
+    // everybody from going back: that stock of that person stays as it was entered, and nothing else changes.
+    await prisma.user.create({ data: { id: "eve", email: "eve" } });
+    for (const [n, assetId] of ["AAA", "AAA", "BBB"].entries()) {
+      const amounts = { quantity: n === 0 ? 50_000 : 10, executionPrice: 300 };
+      await prisma.transaction.create({
+        data: { id: `eve-${n}`, userId: "eve", assetId, type: "BUY", ...amounts, date: new Date("2026-02-01") },
+      });
+    }
+    for (const [assetId, newShares] of [["AAA", 1_000_000], ["AAA", 2], ["BBB", 2]] as const) {
+      const effectiveDate = new Date(newShares === 2 ? "2026-02-03" : "2026-02-02");
+      await prisma.stockSplit.create({ data: { userId: "eve", assetId, newShares, oldShares: 1, effectiveDate } });
+    }
+
     rollback();
+    expect((await everyRow("eve")).map((t) => `${t.id}: ${t.quantity} at ${t.executionPrice}`).sort()).toEqual([
+      "eve-0: 50000 at 300",
+      "eve-1: 10 at 300",
+      "eve-2: 20 at 150",
+    ]);
     for (const [i, userId] of users.entries()) {
       expect((await everyRow(userId)).map(asText)).toEqual(
         shown[i].map((t) => asText({ ...t, id: versions.has(t.id) ? t.id.replace(/\.\d+$/, "") : t.id }))

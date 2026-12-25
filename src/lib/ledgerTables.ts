@@ -4,6 +4,7 @@ import { getSessionUserId } from "@/lib/auth";
 import { dayOf } from "@/lib/dates";
 import { Decimal } from "@/lib/ledger";
 import prisma from "@/lib/prisma";
+import { inTodaysShares } from "@/lib/splits";
 
 // Transaction, ImportSession, StockSplit and Correction only ever get new rows, and the database refuses
 // anything else. A trade or a split counts until a correction points at it.
@@ -16,8 +17,8 @@ export const refuse = (message: string) => ({ success: false as const, message }
 export const CHANGED_MEANWHILE = refuse("This trade was changed or removed in the meantime. Reload the page.");
 export const OUT_OF_DATE = refuse("This page is out of date. Reload it and try again.");
 
-// Every form makes an id when it opens, and the row it writes takes it. That is how a form that arrives twice
-// is recognized, and a page from before this rule sends none.
+// The forms for a trade, an import and a split make an id when they open, and the row they write takes it. That is
+// how a form that arrives twice is recognized, and a page from before this rule sends none.
 export const isFormId = (id: unknown): id is string =>
   typeof id === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id);
 
@@ -42,16 +43,44 @@ export function writeLedger<T = object>(
   userId: string,
   work: (tx: Prisma.TransactionClient) => Promise<WriteResult<T>>
 ): Promise<WriteResult<T>> {
-  return prisma.$transaction(
+  const write = prisma.$transaction(
     async (tx) => {
       const owner = await tx.$queryRaw<unknown[]>`
         SELECT "id", set_config('idle_in_transaction_session_timeout', '10000', true)
         FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
       if (owner.length === 0) return refuse("This account no longer exists.");
-      return work(tx);
+      const result = await work(tx);
+      if (result.success) await checkSize(tx, userId);
+      return result;
     },
     { maxWait: 15_000, timeout: 30_000 }
   );
+  return write.catch((error: unknown) => {
+    if (error instanceof TooLarge) return refuse(error.message);
+    throw error;
+  });
+}
+
+// Thrown inside the transaction, so that what was just written is taken back.
+class TooLarge extends Error {}
+
+// Every trade also has to fit into its columns in today's shares: 50,000 shares and a split of 1,000,000 for 1
+// don't. It doesn't matter which of the two came first, or whether another split was removed, so this looks at the
+// ledger as the write left it. The way back in prisma/rollback stores the trades like that.
+async function checkSize(tx: Prisma.TransactionClient, userId: string) {
+  const splits = await tx.stockSplit.findMany({ where: { userId, ...COUNTED }, include: { asset: true } });
+  if (splits.length === 0) return;
+  const trades = await tx.transaction.findMany({
+    where: { userId, assetId: { in: splits.map((s) => s.assetId) }, ...COUNTED },
+  });
+  for (const trade of trades) {
+    const { quantity, executionPrice, fee } = inTodaysShares(trade, splits);
+    if (fits({ quantity: asStored.quantity(quantity), executionPrice: asStored.money(executionPrice), fee })) continue;
+    const { ticker } = splits.find((s) => s.assetId === trade.assetId)!.asset;
+    throw new TooLarge(
+      `With the splits recorded for ${ticker}, a trade gets too large for the ledger. Check the numbers and the dates.`
+    );
+  }
 }
 
 // The ids of these tickers, with rows for the new ones. Assets are shared by every user, so this happens before

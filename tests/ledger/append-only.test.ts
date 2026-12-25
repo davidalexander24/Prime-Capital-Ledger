@@ -202,6 +202,51 @@ describe("a split", () => {
     expect((await kinds()).toSorted()).toEqual(["split recorded", "split recorded", "split removed"]);
   });
 
+  // 50,000 x 1,000,000 shares are more than the column of a trade holds, and the tables of before append-only, to
+  // which prisma/rollback leads, keep every trade in today's shares.
+  describe("that makes a trade larger than the columns", () => {
+    const tooLarge = {
+      success: false,
+      message: "With the splits recorded for TEST, a trade gets too large for the ledger. Check the numbers and the dates.",
+    };
+    const row: ParsedRow = { type: "BUY", ticker: "TEST", companyName: "", quantity: 50_000, price: 300, fee: 0, date: "2026-07-06", currency: "USD" };
+
+    test("is refused, and nothing is saved", async () => {
+      await log(buy(50_000, 300, "2026-07-06"));
+      expect(await split(1_000_000, 1, splitDay)).toEqual(tooLarge);
+      expect(await kinds()).toEqual([]);
+      expect(await list()).toEqual(["BUY 50000 at 300, 15000000"]);
+    });
+
+    test("is refused as a price too", async () => {
+      await log(buy(1, 1e12, "2026-07-06"));
+      expect(await split(1, 1000, splitDay)).toEqual(tooLarge);
+    });
+
+    test("is refused when the trade comes after the split, in every way it can come", async () => {
+      const id = await log(buy(1, 300, "2026-07-06"));
+      expect((await split(1_000_000, 1, splitDay)).success).toBe(true);
+      const large = buy(50_000, 300, "2026-07-06");
+      expect(await createManualTransaction(large, randomUUID())).toEqual(tooLarge);
+      expect(await updateTransaction(id, large)).toEqual(tooLarge);
+      expect(await commitParsedTransactions([row], "statement.pdf", randomUUID())).toEqual(tooLarge);
+      expect(await list()).toEqual(["BUY 1000000 at 0.0003, 300"]);
+      expect(storedTrades()).toBe(1);
+      expect(await prisma.importSession.count()).toBe(0);
+      // On the day of the split it is a new share already.
+      await log(buy(50_000, 300, splitDay));
+    });
+
+    test("counts all splits together, so the one that keeps it small can't be removed first", async () => {
+      await log(buy(50_000, 300, "2026-07-06"));
+      const reverse = randomUUID();
+      await split(1, 1000, splitDay, reverse);
+      expect((await split(1_000_000, 1, "2026-07-09")).success).toBe(true);
+      expect(await removeStockSplit(reverse)).toEqual(tooLarge);
+      expect(await position()).toEqual({ shares: 50_000_000, cost: 15_000_000 });
+    });
+  });
+
   test.each([
     [{ newShares: 0 }, "Both share counts must be positive numbers."],
     [{ oldShares: -1 }, "Both share counts must be positive numbers."],

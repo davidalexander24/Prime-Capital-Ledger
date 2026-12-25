@@ -26,6 +26,12 @@ BEGIN
     END LOOP;
 END $$;
 
+-- The app refuses a split that makes a trade larger than its columns. If one is there all the same, that stock of
+-- that person goes back without its splits, so that it doesn't keep everybody else here.
+UPDATE counted SET new = 1, old = 1 WHERE ("userId", "assetId") IN (
+    SELECT "userId", "assetId" FROM counted
+    WHERE round("quantity" * new / old, 9) >= 1e10 OR round("executionPrice" * old / new, 4) >= 1e15);
+
 DROP TABLE "Correction", "StockSplit";
 DELETE FROM "Transaction" WHERE "id" NOT IN (SELECT first FROM counted);
 UPDATE "Transaction" t
