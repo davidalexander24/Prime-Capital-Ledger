@@ -327,11 +327,11 @@ describe("h. two identical fills are two trades", () => {
   const statement = [row("BUY", 5, 100, "2026-07-06"), row("BUY", 5, 100, "2026-07-06")];
   beforeEach(() => now("2026-07-08T06:00:00Z"));
 
-  test.fails("a statement with the same fill twice adds both", async () => {
+  test("a statement with the same fill twice adds both", async () => {
     expect(await commitParsedTransactions(statement, "statement.pdf")).toMatchObject({ imported: 2, skipped: 0 });
   });
 
-  test.fails("importing that statement again adds none, so the ledger holds 2", async () => {
+  test("importing that statement again adds none, so the ledger holds 2", async () => {
     await commitParsedTransactions(statement, "statement.pdf");
     await commitParsedTransactions(statement, "statement.pdf");
     expect(storedTrades()).toBe(2);
@@ -382,7 +382,7 @@ describe("j. a trade has a possible date", () => {
     closes("TEST", { "2026-07-06": 100, "2026-07-07": 100 });
   });
 
-  test.fails.each(["0100-01-01", "1969-12-31", "2026-07-09", "2099-01-01"])("%s is refused in the form", async (date) => {
+  test.each(["0100-01-01", "1969-12-31", "2026-07-09", "2099-01-01"])("%s is refused in the form", async (date) => {
     const { success } = await createManualTransaction(manual(date));
     expect({ success, stored: storedTrades() }).toEqual({ success: false, stored: 0 });
   });
@@ -398,7 +398,7 @@ describe("j. a trade has a possible date", () => {
     expect((await createManualTransaction(manual("2026-07-09"))).success).toBe(true);
   });
 
-  test.fails("a statement with one impossible date is refused as a whole", async () => {
+  test("a statement with one impossible date is refused as a whole", async () => {
     const rows = [row("BUY", 1, 100, "2026-07-06"), row("BUY", 1, 100, "0100-01-01")];
     const { success } = await commitParsedTransactions(rows, "statement.pdf");
     expect({ success, stored: storedTrades() }).toEqual({ success: false, stored: 0 });

@@ -3,7 +3,10 @@
 import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
+import type { Transaction } from "@prisma/client";
 import { currencyForTicker } from "@/lib/currency";
+import { dayOf, tradeDateError } from "@/lib/dates";
+import { Decimal } from "@/lib/ledger";
 
 async function extractPdfText(buffer: Buffer): Promise<string> {
   const { extractText, getDocumentProxy } = await import("unpdf");
@@ -274,6 +277,19 @@ export async function parsePdfTransactions(
   }
 }
 
+function rowError(r: ParsedRow): string | null {
+  if (r.type !== "BUY" && r.type !== "SELL") return "This is not a purchase or a sale.";
+  if (!(Number(r.quantityRaw ?? r.quantity) > 0)) return "The quantity must be a positive number.";
+  if (!(Number(r.priceRaw ?? r.price) > 0)) return "The price must be a positive number.";
+  if (!Number.isFinite(Number(r.feeRaw ?? r.fee))) return "The fee must be a number.";
+  return tradeDateError(r.date);
+}
+
+// Two trades with the same key are the same fill, or copies of it.
+function fillKey(t: Pick<Transaction, "assetId" | "type" | "date" | "quantity" | "executionPrice">): string {
+  return [t.assetId, t.type, dayOf(t.date), t.quantity.toFixed(9), t.executionPrice.toFixed(4)].join("|");
+}
+
 export async function commitParsedTransactions(
   rows: ParsedRow[],
   filename: string
@@ -289,6 +305,15 @@ export async function commitParsedTransactions(
       return { success: false, message: "No rows to import." };
     }
 
+    // Rows come back from the browser, so they are checked again here. One bad
+    // row refuses the statement: half of one would give wrong numbers.
+    for (const r of rows) {
+      const problem = rowError(r);
+      if (problem) {
+        return { success: false, message: `${r.type} ${r.ticker}: ${problem} Nothing was imported.` };
+      }
+    }
+
     let imported = 0;
     let skipped = 0;
 
@@ -301,12 +326,13 @@ export async function commitParsedTransactions(
         }
       });
 
+      const assetIds = new Map<string, string>();
       for (const r of rows) {
         const ticker = r.ticker.toUpperCase();
+        if (assetIds.has(ticker)) continue;
         const placeholder = `${ticker} Inc`;
         const incomingName = r.companyName?.trim() || placeholder;
-        // Rows come back from the browser, so the currency is derived here
-        // rather than taken from r.currency.
+        // The currency is derived here rather than taken from r.currency.
         const currency = currencyForTicker(ticker);
 
         const existingAsset = await tx.asset.findUnique({ where: { ticker } });
@@ -327,39 +353,47 @@ export async function commitParsedTransactions(
             currency,
           },
         });
+        assetIds.set(ticker, asset.id);
+      }
 
-        const txDate = new Date(r.date);
+      const trades = rows.map((r) => ({
+        assetId: assetIds.get(r.ticker.toUpperCase())!,
+        type: r.type,
+        date: new Date(r.date),
+        // As the columns will keep them, so that they can be compared.
+        quantity: new Decimal(r.quantityRaw ?? r.quantity).toDecimalPlaces(9),
+        executionPrice: new Decimal(r.priceRaw ?? r.price).toDecimalPlaces(4),
+        fee: r.feeRaw ?? r.fee,
+      }));
 
-        const quantityValue = r.quantityRaw ?? r.quantity;
-        const priceValue = r.priceRaw ?? r.price;
-        const feeValue = r.feeRaw ?? r.fee;
+      // A statement can hold the same fill twice, and both are real. So copies
+      // are counted: only as many are skipped as the ledger held before.
+      const stored = await tx.transaction.findMany({
+        where: {
+          userId,
+          assetId: { in: [...assetIds.values()] },
+          date: { in: trades.map((t) => t.date) },
+        },
+      });
+      const copies = new Map<string, number>();
+      for (const t of stored) copies.set(fillKey(t), (copies.get(fillKey(t)) ?? 0) + 1);
 
-        const dup = await tx.transaction.findFirst({
-          where: {
-            userId,
-            assetId: asset.id,
-            type: r.type,
-            date: txDate,
-            executionPrice: priceValue,
-            quantity: quantityValue,
-          },
-        });
-
-        if (dup) {
+      const importedAt = Date.now();
+      for (const [index, trade] of trades.entries()) {
+        const left = copies.get(fillKey(trade)) ?? 0;
+        if (left > 0) {
+          copies.set(fillKey(trade), left - 1);
           skipped++;
           continue;
         }
 
         await tx.transaction.create({
           data: {
+            ...trade,
             userId,
-            assetId: asset.id,
             importSessionId: importSession.id,
-            type: r.type,
-            quantity: quantityValue,
-            executionPrice: priceValue,
-            fee: feeValue,
-            date: txDate,
+            // Trades of one day replay in this order, the one of the statement.
+            createdAt: new Date(importedAt + index),
           },
         });
         imported++;

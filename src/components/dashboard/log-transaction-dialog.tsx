@@ -19,7 +19,8 @@ import {
   type LogTransactionInput,
 } from "@/app/actions/logTransaction";
 import { currencyForTicker } from "@/lib/currency";
-import { formatMoney, toDateInputValue } from "@/lib/format";
+import { FIRST_TRADE_DAY, todayInJakarta } from "@/lib/dates";
+import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AppDialog, AppDialogBody, AppDialogClose, AppDialogFooter } from "@/components/app/app-dialog";
 import { appButton, fieldInput, fieldLabel, notice } from "@/components/app/styles";
@@ -78,7 +79,7 @@ function LogTransactionForm({
   const [date, setDate] = useState(() =>
     editData
       ? new Date(editData.executedAt).toISOString().slice(0, 10)
-      : toDateInputValue(new Date())
+      : todayInJakarta()
   );
   const [status, setStatus] = useState<"idle" | "loading" | "success" | "error">("idle");
   const [statusMsg, setStatusMsg] = useState("");
@@ -266,6 +267,8 @@ function LogTransactionForm({
             id="date-input"
             type="date"
             value={date}
+            min={FIRST_TRADE_DAY}
+            max={todayInJakarta()}
             onChange={(e) => setDate(e.target.value)}
             className={cn(fieldInput, "[color-scheme:dark]")}
           />

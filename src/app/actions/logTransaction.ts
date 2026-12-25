@@ -4,7 +4,9 @@ import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { currencyForTicker, isSupportedTicker } from "@/lib/currency";
+import { tradeDateError } from "@/lib/dates";
 import { formatMoney, formatQuantity } from "@/lib/format";
+import { Decimal } from "@/lib/ledger";
 
 type ActionResponse = {
   success: boolean;
@@ -44,10 +46,13 @@ function validateInput(input: LogTransactionInput): string | null {
   if (input.fee != null && (!Number.isFinite(input.fee) || input.fee < 0)) {
     return "Fee must be a non-negative number.";
   }
-  if (Number.isNaN(new Date(input.date).getTime())) {
-    return "Invalid transaction date.";
-  }
-  return null;
+  return tradeDateError(input.date);
+}
+
+// Shares to the 9 decimals the ledger keeps.
+function sharesTraded({ inputMode, amount, pricePerShare }: LogTransactionInput): number {
+  if (inputMode === "shares") return amount;
+  return new Decimal(amount).div(pricePerShare).toDecimalPlaces(9).toNumber();
 }
 
 export async function createManualTransaction(
@@ -65,11 +70,7 @@ export async function createManualTransaction(
       return { success: false, message: validationError };
     }
 
-    // Calculate quantity
-    const quantity =
-      input.inputMode === "dollars"
-        ? input.amount / input.pricePerShare
-        : input.amount;
+    const quantity = sharesTraded(input);
 
     const ticker = input.ticker.trim().toUpperCase();
     const companyName =
@@ -146,10 +147,7 @@ export async function updateTransaction(
       return { success: false, message: validationError };
     }
 
-    const quantity =
-      input.inputMode === "dollars"
-        ? input.amount / input.pricePerShare
-        : input.amount;
+    const quantity = sharesTraded(input);
 
     const ticker = input.ticker.trim().toUpperCase();
     const companyName = input.companyName.trim() || `${ticker} Inc`;

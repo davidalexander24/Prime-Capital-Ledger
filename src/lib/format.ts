@@ -22,6 +22,14 @@ export function formatMoney(
   return signed ? `+${amount}` : amount;
 }
 
+// Half up, and never -0, which toFixed() would print as "-0.00".
+export function roundTo(value: number, digits: number): number {
+  const scale = 10 ** digits;
+  // 10.325 * 100 is 1032.4999999999998 in floating point.
+  const scaled = Number((Math.abs(value) * scale).toPrecision(12));
+  return (Math.sign(value) * Math.round(scaled)) / scale || 0;
+}
+
 export function formatQuantity(value: number): string {
   return QUANTITY.format(value);
 }
@@ -52,14 +60,6 @@ export function formatDate(value: string | Date, timeZone = "UTC"): string {
 
 export function formatDateTime(value: string | Date, timeZone: string): string {
   return dateFormat(timeZone, true).format(new Date(value));
-}
-
-// Value for <input type="date">, taken from the device's local calendar day
-// (toISOString would give yesterday before 07:00 in Jakarta).
-export function toDateInputValue(date: Date): string {
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
 }
 
 const AXIS_DAY = new Intl.DateTimeFormat("en-US", {
