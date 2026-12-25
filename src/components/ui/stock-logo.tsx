@@ -23,12 +23,16 @@ function StockLogoInner({
     }
   }, []);
 
-  const cleanTicker = ticker.replace(".JK", "").toUpperCase();
+  // The whole ticker, because its letters alone are not unique: ANTM is Anthem in
+  // New York and ANTM.JK is Antam in Jakarta. TradingView is no source here. It
+  // names its files after companies, so meta and v are other firms.
+  const symbol = ticker.toUpperCase();
+  const isIdx = symbol.endsWith(".JK");
+  const cleanTicker = symbol.replace(".JK", "");
 
   const sources = [
-    `https://s3-symbol-logo.tradingview.com/${cleanTicker.toLowerCase()}--big.svg`,
-    `https://financialmodelingprep.com/image-stock/${cleanTicker}.png`,
-    `https://eodhd.com/img/logos/US/${cleanTicker}.png`
+    `https://financialmodelingprep.com/image-stock/${symbol}.png`,
+    `https://eodhd.com/img/logos/${isIdx ? "JK" : "US"}/${cleanTicker}.png`,
   ];
 
   const imgSrc = sources[errorCount];
