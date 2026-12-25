@@ -16,7 +16,18 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     env:
+      # For tests/database, which make their own databases on this server.
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
       # Prisma wants an address to generate its client. Nothing connects to it.
       DATABASE_URL: postgresql://u:p@127.0.0.1:1/none
       DIRECT_URL: postgresql://u:p@127.0.0.1:1/none
@@ -33,4 +44,6 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm run lint
       - run: npm test
+      # The schema and the migrations have to describe the same tables.
+      - run: npx prisma migrate diff --exit-code --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma --shadow-database-url "$TEST_DATABASE_URL"
       - run: npm run build
