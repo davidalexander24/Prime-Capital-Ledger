@@ -17,7 +17,13 @@ function main() {
         throw new Error('This is the pooled address, and pg_dump needs the direct one. In Neon it is the same without "-pooler". Put it into DIRECT_URL.');
     }
 
-    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
+    // The app reads DATABASE_URL, while this and the migrations take DIRECT_URL.
+    const app = new URL(process.env.DATABASE_URL || address);
+    if (app.hostname.replace('-pooler', '') !== url.hostname || app.pathname !== url.pathname) {
+        throw new Error('DATABASE_URL and DIRECT_URL point at two different databases. Correct .env first.');
+    }
+
+    const stamp = new Date().toLocaleString('sv-SE').slice(0, 16).replace(/[-:]/g, '').replace(' ', '-');
     const file = resolve(process.argv[2] ?? join(homedir(), `prime-capital-ledger-${stamp}.dump`));
 
     // In variables, because pg_dump refuses an address with Prisma's own parameters such as "?schema=public",
@@ -38,10 +44,13 @@ function main() {
         stdio: 'inherit',
     });
     // Reads the file back. It fails if the file is cut off or not a backup.
-    const tables = execFileSync(process.env.PG_RESTORE ?? 'pg_restore', ['--list', file], { encoding: 'utf8' })
-        .split('\n')
-        .filter((line) => line.includes(' TABLE DATA ')).length;
-    console.log(`Saved ${tables} tables in ${file} (${Math.ceil(statSync(file).size / 1024)} KB).`);
+    const read = (...args: string[]) =>
+        execFileSync(process.env.PG_RESTORE ?? 'pg_restore', [...args, file], { encoding: 'utf8', maxBuffer: 2 ** 30 }).split(/\r?\n/);
+    const tables = read('--list').filter((line) => line.includes(' TABLE DATA ')).length;
+    // One line for each trade, from the line that starts with COPY to the one that is only "\.".
+    const rows = read('--data-only', '--table=Transaction', '--file=-');
+    const trades = rows.indexOf('\\.') - rows.findIndex((line) => line.startsWith('COPY ')) - 1;
+    console.log(`Saved ${tables} tables with ${trades} trades in ${file} (${Math.ceil(statSync(file).size / 1024)} KB).`);
 }
 
 try {
