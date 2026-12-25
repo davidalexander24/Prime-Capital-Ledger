@@ -97,7 +97,7 @@ export function AnalyticsCharts({ monthlyReturns, sectorAllocation, metrics }: A
           <div className="flex items-start justify-between gap-4 border-b border-line-soft px-4 py-4 sm:px-6">
             <div>
               <h2 className="text-sm font-semibold text-fg-1">Monthly returns</h2>
-              <p className="mt-0.5 text-[12px] text-fg-4">What the holdings returned up to the last close, without the money you added or took out</p>
+              <p className="mt-0.5 text-[12px] text-fg-4">Up to the last close, without the money you added or took out</p>
             </div>
             {hasReturns && (
               <div className="text-right">
