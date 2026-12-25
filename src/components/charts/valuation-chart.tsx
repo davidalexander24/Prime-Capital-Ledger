@@ -16,9 +16,9 @@ import {
   formatAxisDate,
   formatDate,
   formatMoney,
+  roundTo,
 } from "@/lib/format";
-
-type PeriodId = "1W" | "1M" | "3M" | "YTD" | "1Y" | "ALL";
+import { changeBetween, sliceByPeriod, type PeriodId } from "@/lib/period";
 
 const PERIODS: Array<{ id: PeriodId; label: string; longLabel: string }> = [
   { id: "1W", label: "1W", longLabel: "Past week" },
@@ -49,43 +49,6 @@ function niceTicks(min: number, max: number, count = 5): number[] {
     }
   }
   return [min, max];
-}
-
-function sliceByPeriod(
-  data: PortfolioValuationPoint[],
-  period: PeriodId
-): PortfolioValuationPoint[] {
-  if (!data.length || period === "ALL") return data;
-
-  const last = new Date(data[data.length - 1].date);
-  let cutoff: Date;
-
-  switch (period) {
-    case "1W":
-      cutoff = new Date(last);
-      cutoff.setUTCDate(cutoff.getUTCDate() - 7);
-      break;
-    case "1M":
-      cutoff = new Date(last);
-      cutoff.setUTCMonth(cutoff.getUTCMonth() - 1);
-      break;
-    case "3M":
-      cutoff = new Date(last);
-      cutoff.setUTCMonth(cutoff.getUTCMonth() - 3);
-      break;
-    case "YTD":
-      cutoff = new Date(Date.UTC(last.getUTCFullYear(), 0, 1));
-      break;
-    case "1Y":
-      cutoff = new Date(last);
-      cutoff.setUTCFullYear(cutoff.getUTCFullYear() - 1);
-      break;
-    default:
-      return data;
-  }
-
-  const cutoffKey = cutoff.toISOString().split("T")[0];
-  return data.filter((p) => p.date >= cutoffKey);
 }
 
 function CustomTooltip({
@@ -135,7 +98,7 @@ export function ValuationChart({ data, currency }: ValuationChartProps) {
   const [period, setPeriod] = useState<PeriodId>("ALL");
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
-  const sliced = useMemo(() => sliceByPeriod(data, period), [data, period]);
+  const { points: sliced, opening } = useMemo(() => sliceByPeriod(data, period), [data, period]);
   const hasData = sliced.length > 1;
 
   const startPoint = sliced[0];
@@ -144,11 +107,7 @@ export function ValuationChart({ data, currency }: ValuationChartProps) {
     hoverIndex !== null && sliced[hoverIndex] ? sliced[hoverIndex] : endPoint;
 
   const activeValue = activePoint?.totalMarketValue ?? 0;
-  const startPnL = startPoint?.unrealizedPnL ?? 0;
-  const activePnL = activePoint?.unrealizedPnL ?? 0;
-  const change = activePnL - startPnL;
-  const denom = activePoint?.totalCostBasis ?? 0;
-  const changePct = denom > 0 ? (change / denom) * 100 : 0;
+  const { amount: change, percent: changePct } = changeBetween(opening, activePoint);
   const isUp = change >= 0;
   const accentColor = isUp
     ? "text-gain"
@@ -205,7 +164,7 @@ export function ValuationChart({ data, currency }: ValuationChartProps) {
             </span>
             <span className={`text-[12px] font-medium tabular-nums ${accentColor}`}>
               {formatMoney(change, currency, { signed: true })} ({change >= 0 ? "+" : ""}
-              {changePct.toFixed(2)}%)
+              {roundTo(changePct, 2).toFixed(2)}%)
             </span>
             <span className="text-[11px] text-fg-4">
               {hoverIndex !== null && activePoint

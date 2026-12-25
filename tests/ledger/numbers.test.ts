@@ -35,9 +35,7 @@ vi.mock("next-auth", async () => {
 });
 
 // The definitions are in the README under "How the numbers are computed". Each
-// test marked "fails" is a wrong number the app shows today, with the right one
-// worked out by hand. The fix takes the mark off, and Vitest reports a marked
-// test that passes.
+// expected number is worked out by hand.
 //
 // Prices are per share, TEST trades in dollars, and days without a close are
 // weekends unless a test says otherwise. 6 July 2026 is a Monday.
@@ -418,7 +416,7 @@ describe("j. a trade has a possible date", () => {
 
 describe("k. the change above the valuation chart", () => {
   // Bought for 1,000, sold for 1,100, nothing left: +100, or 100 / 1,000 = 10%.
-  test.fails("a gain that was taken stays a gain", async () => {
+  test("a gain that was taken stays a gain", async () => {
     now("2026-07-08T06:00:00Z");
     closes("TEST", { "2026-07-06": 100, "2026-07-07": 110 });
     trade("BUY", 10, "TEST", 100, "2026-07-06");
