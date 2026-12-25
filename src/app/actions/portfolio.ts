@@ -171,7 +171,7 @@ export async function applyStockSplit(input: StockSplitInput, formId: string): P
         const same = newShares.times(existing.oldShares).eq(oldShares.times(existing.newShares));
         if (same) return recorded;
         return refuse(
-          `A ${existing.newShares}-for-${existing.oldShares} split on ${formatDate(effectiveDate)} is already recorded. Remove it first.`
+          `A ${existing.newShares}-for-${existing.oldShares} split on ${formatDate(effectiveDate)} is already recorded. Remove it first, under Changes on the Transactions page.`
         );
       }
       await tx.stockSplit.create({ data: { id: formId, userId, assetId: asset.id, newShares, oldShares, effectiveDate } });

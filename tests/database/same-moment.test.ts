@@ -159,7 +159,7 @@ describe.skipIf(!serverUrl)("at the same moment", () => {
       applyStockSplit({ ticker: "TEST", newShares: 2 + i, oldShares: 1, effectiveDate: "2026-07-08" }, randomUUID())
     );
     expect(succeeded(results)).toBe(1);
-    expect(messages(results)[0]).toMatch(/^A [23]-for-1 split on 08 Jul 2026 is already recorded. Remove it first.$/);
+    expect(messages(results)[0]).toMatch(/^A [23]-for-1 split on 08 Jul 2026 is already recorded. Remove it first, under Changes on the Transactions page.$/);
     expect((await stored()).splits).toBe(1);
   });
 

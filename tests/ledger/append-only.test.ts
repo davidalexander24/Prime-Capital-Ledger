@@ -184,7 +184,7 @@ describe("a split", () => {
     expect(await position()).toEqual({ shares: 30, cost: 3000 });
     expect(await split(2, 1, splitDay)).toEqual({
       success: false,
-      message: "A 3-for-1 split on 08 Jul 2026 is already recorded. Remove it first.",
+      message: "A 3-for-1 split on 08 Jul 2026 is already recorded. Remove it first, under Changes on the Transactions page.",
     });
   });
 
