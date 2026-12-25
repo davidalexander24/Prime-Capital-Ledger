@@ -80,6 +80,84 @@ A full-stack Next.js app that lets investors track holdings across brokerages, i
 
 ---
 
+## How the numbers are computed
+
+Two people who follow this section and never talk should get the same numbers. `tests/ledger` holds small ledgers worked out by hand from it.
+
+### What goes in
+
+- **Trades.** Every `BUY` and `SELL` with its ticker, quantity `q`, price `p`, fee `f` and date. The app keeps no cash account, so `DEPOSIT` and `WITHDRAW` rows count nowhere. Trades dated after today are left out until their date comes. Today is the calendar date in Jakarta.
+- **Closes.** Yahoo's daily `close`, not `adjclose`. Yahoo adjusts `close` for splits but not for dividends, so all returns are price returns, without dividends. A split has to be entered on the Portfolio page, which rewrites the older trades to match. The date of a close is the date at the exchange. A close counts from the next day on (UTC), so a price from an open session never enters the history. A missing or empty close is no close, never a price of 0.
+- **USD/IDR rate.** Yahoo's daily close of `USDIDR=X`, dated in London. The rate of a day is the latest one dated on or before it, or the earliest one there is if none is that old. The rate of today is the live one.
+
+US tickers trade in dollars and `.JK` tickers in rupiah. The **base currency** is the one the user picked. "In base" means dollars times the rate, or rupiah divided by it.
+
+### Shares, cost and profit
+
+Trades replay by date. Within one date they replay in the order they were entered (`createdAt`, then `id`), and the rows of an imported statement keep the order of the statement. If a sale would then exceed the shares of that ticker held at that moment, that ticker's trades of that date replay with all purchases first and all sales after them, each group in entry order.
+
+Each ticker has a number of shares `h` and a cost `C`, by the average cost method:
+
+- **Purchase:** `h` grows by `q` and `C` by `q × p + f`.
+- **Sale:** the proceeds are `q × p - f`. The part `q / h` of the cost leaves with the shares, and the realized profit is the proceeds minus that part.
+- **A sale of more than is held** sells only what is held. The proceeds count for the part `h / q`, the rest is ignored, and the ticker is marked as missing a purchase. With nothing held, the whole sale is ignored and the ticker is marked too.
+- **Dust.** A sale that differs from what is held by less than 0.00000001 share is a sale of everything: all of the cost leaves, all of the proceeds count, and 0 shares stay. It does not count as exceeding what is held.
+
+All of this happens twice, once in the currency of the share and once in base, where every trade is converted at the rate of its own date. The cost in base is therefore the money that was really paid, and a profit in base includes the gain or loss on the currency.
+
+- **Unrealized profit** = market value - cost of the shares still held.
+- **Lifetime profit** = realized + unrealized, which always equals market value + all sale proceeds - all purchases with fees.
+- **Total return** = lifetime profit / all purchases with fees.
+
+### Market value
+
+The market value is shares × price for every ticker, converted to base and added up. On a past day the price is the latest close dated on or before that day, and the rate is that day's. Today the price is the live quote, or the latest close if there is no quote. A ticker with no close yet is valued at the price of its latest trade counted by then, in replay order.
+
+- **Weight** = value of a holding in base / market value in base. The allocation chart shows the same number.
+- **The valuation chart** has one point per trading day and ends with today. The change above it covers the chosen period: (value at the end + sale proceeds in the period) - (value at the start + purchases in the period), and the percentage is that amount / (value at the start + purchases in the period). A period starts at the close of its first day. "ALL" starts before the first trade, where the value is 0, so it shows the lifetime profit and the total return.
+
+### Trading days and returns
+
+A **trading day** is a date with a close for at least one ticker that is held when the day starts or has a trade counting on that day. A trade counts on its own date if that is a trading day, and otherwise waits for the next one. A waiting trade makes its ticker one of the tickers looked at. A sale that is ignored because nothing is held is not a trade here, so on every trading day something was held or bought. Only the returns and the points of the chart depend on this: shares, cost and profit follow the date of the trade.
+
+```
+              value at the close + sale proceeds, fees taken off
+day return = ------------------------------------------------------ - 1
+              value at the previous close + purchases, fees added
+```
+
+Everything is in base, each trade at the rate of its own date. The previous close is the one of the previous trading day, and 0 before the first. A return is never below -100%, even if a fee is larger than the proceeds.
+
+Money that is bought with counts as there from the start of the day and money from sales until its end, so putting money in or taking it out is not a gain or a loss. The order of trades in different tickers doesn't matter, which is needed because a statement gives dates and not times. The price of that is that moving money from one share to another counts it twice in the divisor, so that one day's percentage is closer to 0 than with the exact times.
+
+Taking the sales off the opening value instead looks similar and is wrong: selling 90% of a position that rose 10% would then give 1,000%.
+
+- **Month** = the day returns of a calendar month multiplied together, `(1 + r1) × (1 + r2) × ... - 1`. A month without a trading day has no return and counts in no average.
+- **Cumulative return** = all day returns multiplied together. This is the time-weighted return: it answers how the holdings did, while total return answers how the money did. The two differ whenever money was added along the way.
+- **Max drawdown** = the largest fall of the cumulative return's growth factor from an earlier peak, as a part of that peak. The factor starts at 1 before the first trade, so a loss on the first day counts.
+- **Sharpe ratio** = mean day return / standard deviation × √252. The standard deviation is the one of a sample (divided by n - 1), the risk-free rate is 0, and only trading days are in it. With fewer than two trading days, or a standard deviation that is 0 to nine decimals, it is 0.
+- **Win rate** = months with a return above 0 (to nine decimals) / months with a return.
+- **Average return** = the plain mean of the months with a return.
+
+Calculations use exact decimals. Rounding happens once, when a number is shown.
+
+### Example
+
+| Day | Trade | Close | Day return |
+|---|---|---|---|
+| Mon | buy 10 at 100 | 110 | 1,100 / (0 + 1,000) = +10% |
+| Tue | buy 10 at 110 | 121 | 2,420 / (1,100 + 1,100) = +10% |
+| Wed | sell 15 at 121 | 110 | (550 + 1,815) / 2,420 = -2.27% |
+
+Cumulative return: 1.10 × 1.10 × 0.97727 = +18.25%. Max drawdown: 2.27%. Average cost: 2,100 / 20 = 105, so the sale realized 15 × (121 - 105) = 240, and the 5 shares left gained 5 × (110 - 105) = 25. Lifetime profit is 265, which is also 550 + 1,815 - 2,100, and total return is 265 / 2,100 = +12.62%. That is less than the cumulative return because half of the money missed Monday's 10%.
+
+### What the ledger accepts
+
+- A trade is dated from 1 January 1970 to today. The form refuses other dates, and a statement with one such row is refused as a whole.
+- A trade in a statement is a duplicate if the ledger already holds one with the same ticker, side, date, quantity and price. Copies are counted: when a statement has a fill three times and the ledger had it once before the import, two are added.
+
+---
+
 ## Tech Stack
 
 | Category | Tool |
