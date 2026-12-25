@@ -145,8 +145,6 @@ export function FileUploader() {
         router.refresh();
         setTimeout(() => {
           setPreviewOpen(false);
-          setPreviewRows([]);
-          setSourceDate(null);
           clearSelection();
           setUploadStatus("success");
           setUploadMessage(res.message);
@@ -164,15 +162,10 @@ export function FileUploader() {
     }
   };
 
+  // The rows stay until the next file: the dialog still shows them while it
+  // fades out.
   const handlePreviewOpenChange = (open: boolean) => {
-    if (commitStatus === "loading") return;
-    setPreviewOpen(open);
-    if (!open) {
-      setPreviewRows([]);
-      setSourceDate(null);
-      setCommitStatus("idle");
-      setCommitMessage("");
-    }
+    if (commitStatus !== "loading") setPreviewOpen(open);
   };
 
   return (
