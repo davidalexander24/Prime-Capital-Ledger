@@ -119,7 +119,7 @@ The market value is shares × price for every ticker, converted to base and adde
 
 - **Weight** = value of a holding in base / market value in base. The allocation chart shows the same number.
 - **Total volume** on the Transactions page = all purchases with fees + all sale proceeds after fees, in base. It adds up the whole table, so a sale of more than was held counts in full.
-- **The valuation chart** has one point per trading day and ends with today. The change above it covers the chosen period: (value at the end + sale proceeds in the period) - (value at the start + purchases in the period), and the percentage is that amount / (value at the start + purchases in the period). A period starts at the last close on or before the day it is counted from: a week, one or three months or a year ago, or 31 December for "YTD". If the ledger is younger than that, and for "ALL", it starts before the first trade, where the value is 0, so it shows the lifetime profit and the total return.
+- **The valuation chart** has one point per trading day and ends with today. The change above it covers the chosen period: (value at the end + sale proceeds in the period) - (value at the start + purchases in the period), and the percentage is that amount / (value at the start + purchases in the period). A period starts at the last close on or before the day it is counted from: a week, one or three months or a year ago, or 31 December for "YTD". If the ledger is younger than that, and for "ALL", it starts before the first trade, where the value is 0, so it shows the lifetime profit and the total return. While the chart points at a day, the period ends on that day.
 
 ### Trading days and returns
 

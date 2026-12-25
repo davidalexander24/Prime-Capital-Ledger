@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ResponsiveContainer,
   AreaChart,
@@ -9,6 +9,8 @@ import {
   YAxis,
   Tooltip,
   CartesianGrid,
+  useActiveTooltipLabel,
+  useIsTooltipActive,
 } from "recharts";
 import type { PortfolioValuationPoint } from "@/lib/types";
 import {
@@ -94,17 +96,27 @@ function CustomTooltip({
   );
 }
 
+// Tells the header which day the tooltip is on. It asks the chart instead of
+// listening to the mouse, so touch and the arrow keys count as well.
+function ActiveDay({ onChange }: { onChange: (day: string | null) => void }) {
+  const isActive = useIsTooltipActive();
+  const label = useActiveTooltipLabel();
+  const day = isActive && label !== undefined ? String(label) : null;
+  useEffect(() => onChange(day), [day, onChange]);
+  return null;
+}
+
 export function ValuationChart({ data, currency }: ValuationChartProps) {
   const [period, setPeriod] = useState<PeriodId>("ALL");
-  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const [activeDay, setActiveDay] = useState<string | null>(null);
 
   const { points: sliced, opening } = useMemo(() => sliceByPeriod(data, period), [data, period]);
   const hasData = sliced.length > 1;
 
   const startPoint = sliced[0];
   const endPoint = sliced[sliced.length - 1];
-  const activePoint =
-    hoverIndex !== null && sliced[hoverIndex] ? sliced[hoverIndex] : endPoint;
+  const pointedAt = activeDay === null ? undefined : sliced.find((p) => p.date === activeDay);
+  const activePoint = pointedAt ?? endPoint;
 
   const activeValue = activePoint?.totalMarketValue ?? 0;
   const { amount: change, percent: changePct } = changeBetween(opening, activePoint);
@@ -166,9 +178,7 @@ export function ValuationChart({ data, currency }: ValuationChartProps) {
               {formatMoney(change, currency, { signed: true })} ({formatPercent(changePct, { signed: true })})
             </span>
             <span className="text-[11px] text-fg-4">
-              {hoverIndex !== null && activePoint
-                ? formatDate(activePoint.date)
-                : currentLabel}
+              {pointedAt ? formatDate(pointedAt.date) : currentLabel}
             </span>
           </div>
         </div>
@@ -190,14 +200,8 @@ export function ValuationChart({ data, currency }: ValuationChartProps) {
             <AreaChart
               data={sliced}
               margin={{ top: 8, right: 16, left: 8, bottom: 0 }}
-              onMouseMove={(state) => {
-                const idx = state?.activeTooltipIndex;
-                if (typeof idx === "number") {
-                  setHoverIndex(idx);
-                }
-              }}
-              onMouseLeave={() => setHoverIndex(null)}
             >
+              <ActiveDay onChange={setActiveDay} />
               <defs>
                 <linearGradient id="gradientMarket" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="var(--brand)" stopOpacity={0.2} />
@@ -280,10 +284,7 @@ export function ValuationChart({ data, currency }: ValuationChartProps) {
             <button
               key={p.id}
               type="button"
-              onClick={() => {
-                setPeriod(p.id);
-                setHoverIndex(null);
-              }}
+              onClick={() => setPeriod(p.id)}
               className={`flex-1 rounded-md py-1.5 text-[11px] font-semibold tracking-[0.04em] transition-colors ${
                 isActive
                   ? `bg-layer-1 ${accentColor}`
