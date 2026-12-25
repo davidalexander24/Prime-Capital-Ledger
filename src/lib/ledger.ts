@@ -30,7 +30,8 @@ export interface Trade {
   createdAt: Date;
 }
 
-// A closing price of a ticker, or a USD/IDR rate.
+// A closing price of a ticker, or a USD/IDR rate. Always above 0: a missing price
+// is left out before it gets here.
 export interface Close {
   date: Day;
   close: Amount;

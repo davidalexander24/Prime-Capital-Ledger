@@ -142,6 +142,34 @@ describe("a. money put in or taken out is not performance", () => {
     });
   });
 
+  // The same in both base currencies, with a share that is sold out and bought
+  // again, trades on a weekend and amounts that don't divide evenly.
+  test.each(["USD", "IDR"] as const)("the same for two flat shares and a flat dollar, in %s", async (base) => {
+    resetLedger(base);
+    now("2026-10-31T06:00:00Z");
+    rates(weekdays("2026-07-06", "2026-10-30", 16_333));
+    closes("TEST", weekdays("2026-07-06", "2026-10-30", 33.37));
+    closes("BBCA.JK", weekdays("2026-07-06", "2026-10-30", 7_325));
+    trade("BUY", 0.123456789, "TEST", 33.37, "2026-07-06");
+    trade("BUY", 700, "BBCA.JK", 7_325, "2026-07-11");
+    trade("SELL", 300, "BBCA.JK", 7_325, "2026-08-04");
+    trade("BUY", 7, "TEST", 33.37, "2026-08-04");
+    trade("SELL", 400, "BBCA.JK", 7_325, "2026-08-23");
+    trade("BUY", 1_100, "BBCA.JK", 7_325, "2026-09-15");
+    trade("SELL", 3, "TEST", 33.37, "2026-09-15");
+    const { months, sharpe, drawdown, winRate, average } = await analytics();
+    expect({ months: months.map((m) => [m.monthly, m.cumulative]), sharpe, drawdown, winRate, average }).toEqual({
+      months: [[0, 0], [0, 0], [0, 0], [0, 0]],
+      sharpe: "0.00",
+      drawdown: "0.00%",
+      winRate: "0.0%",
+      average: "0.00%",
+    });
+    const { lifetimePnl, lifetimeReturnPct } = await portfolio();
+    expect(lifetimePnl).toBeCloseTo(0, 6);
+    expect(lifetimeReturnPct).toBeCloseTo(0, 9);
+  });
+
   // Tuesday 1,100 / 1,000 = +10%. Wednesday 2,200 / (1,100 + 1,100 bought) = 0%.
   test("a purchase after a 10% rise leaves the return at 10%", async () => {
     now("2026-07-09T06:00:00Z");
@@ -285,6 +313,15 @@ describe("f. a failed request is not a price of 0", () => {
     await buildPortfolioTimeline(USER);
     repairYahoo();
     expect((await pointOn("2026-07-07")).totalMarketValue).toBe(1100);
+  });
+
+  test("a close and a live price of 0 are missing ones: the 100 of Monday counts", async () => {
+    resetLedger("USD");
+    closes("TEST", { "2026-07-06": 100, "2026-07-07": 0 });
+    quote("TEST", 0);
+    trade("BUY", 10, "TEST", 90, "2026-07-06");
+    expect((await portfolio()).totalMarketValue).toBe(1000);
+    expect((await buildPortfolioTimeline(USER)).valuationSeries.map((p) => p.date)).toEqual(["2026-07-06", "2026-07-08"]);
   });
 
   test("without a live quote the last close stands in: 1,100 and a gain of 100, not a loss of 1,000", async () => {
