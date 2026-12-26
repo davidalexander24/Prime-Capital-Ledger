@@ -1,8 +1,9 @@
 import 'dotenv/config';
 import { execFileSync } from 'node:child_process';
-import { statSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { rootCertificates } from 'node:tls';
 
 // npm run db:backup [file]
 // Copies the whole database into one file with pg_dump, by default in the home folder. The file holds emails and
@@ -28,7 +29,7 @@ function main() {
 
     // In variables, because pg_dump refuses an address with Prisma's own parameters such as "?schema=public",
     // and because other programs can read a command line.
-    const env = {
+    const env: NodeJS.ProcessEnv & { PGSSLMODE: string } = {
         ...process.env,
         PGHOST: url.hostname,
         PGPORT: url.port || '5432',
@@ -37,12 +38,26 @@ function main() {
         PGDATABASE: decodeURIComponent(url.pathname.slice(1)),
         PGSSLMODE: url.searchParams.get('sslmode') ?? 'prefer',
     };
+    // For "verify-full" pg_dump wants a file with root certificates, and most laptops have none. Node brings its own.
+    const temporary = mkdtempSync(join(tmpdir(), 'ledger-backup-'));
+    if (env.PGSSLMODE.startsWith('verify') && !process.env.PGSSLROOTCERT) {
+        env.PGSSLROOTCERT = join(temporary, 'roots.pem');
+        writeFileSync(env.PGSSLROOTCERT, rootCertificates.join('\n'));
+    }
 
     console.log(`Copying ${env.PGDATABASE} from ${env.PGHOST} ...`);
-    execFileSync(process.env.PG_DUMP ?? 'pg_dump', ['--format=custom', '--no-owner', '--no-privileges', `--file=${file}`], {
-        env,
-        stdio: 'inherit',
-    });
+    try {
+        execFileSync(process.env.PG_DUMP ?? 'pg_dump', ['--format=custom', '--no-owner', '--no-privileges', `--file=${file}`], {
+            env,
+            stdio: 'inherit',
+        });
+    } catch (error) {
+        // pg_dump leaves an empty file behind, and that looks like a backup.
+        rmSync(file, { force: true });
+        throw error;
+    } finally {
+        rmSync(temporary, { recursive: true, force: true });
+    }
     // Reads the file back. It fails if the file is cut off or not a backup.
     const read = (...args: string[]) =>
         execFileSync(process.env.PG_RESTORE ?? 'pg_restore', [...args, file], { encoding: 'utf8', maxBuffer: 2 ** 30 }).split(/\r?\n/);
