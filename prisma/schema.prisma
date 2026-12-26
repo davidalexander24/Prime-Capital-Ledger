@@ -32,6 +32,8 @@ model User {
   transactions  Transaction[]
   valuations    DailyValuation[]
   importSessions ImportSession[]
+  splits        StockSplit[]
+  corrections   Correction[]
 }
 
 model Account {
@@ -79,8 +81,11 @@ model Asset {
   currency     String
 
   transactions Transaction[]
+  splits       StockSplit[]
 }
 
+// Append-only, like ImportSession, StockSplit and Correction: triggers in the migration refuse UPDATE,
+// DELETE and TRUNCATE. Shares and price are those of the trade's own day.
 model Transaction {
   id             String          @id @default(uuid())
   userId         String
@@ -98,6 +103,10 @@ model Transaction {
   user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   asset          Asset?          @relation(fields: [assetId], references: [id])
 
+  correction     Correction?     @relation("corrected")
+  replaces       Correction?     @relation("replacement")
+
+  @@unique([id, userId])
   @@index([assetId])
   @@index([importSessionId])
   @@index([userId, date])
@@ -132,4 +141,44 @@ model DailyValuation {
 
   @@unique([userId, date])
   @@index([date])
+}
+
+// newShares for every oldShares, applied when the ledger is read to every trade before effectiveDate.
+model StockSplit {
+  id            String      @id @default(uuid())
+  userId        String
+  assetId       String
+  newShares     Decimal     @db.Decimal(19, 9)
+  oldShares     Decimal     @db.Decimal(19, 9)
+  effectiveDate DateTime    @db.Date
+  createdAt     DateTime    @default(now())
+
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  asset         Asset       @relation(fields: [assetId], references: [id])
+  correction    Correction?
+
+  @@unique([id, userId])
+  @@index([assetId])
+  @@index([userId])
+}
+
+// Takes one trade or one split out of the count, with the trade that counts instead if it was edited.
+// The unique keys allow one per trade, and userId in them keeps it inside one account.
+model Correction {
+  id            String       @id @default(uuid())
+  userId        String
+  transactionId String?
+  splitId       String?
+  replacementId String?
+  createdAt     DateTime     @default(now())
+
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transaction   Transaction? @relation("corrected", fields: [transactionId, userId], references: [id, userId], onDelete: NoAction, onUpdate: NoAction)
+  split         StockSplit?  @relation(fields: [splitId, userId], references: [id, userId], onDelete: NoAction, onUpdate: NoAction)
+  replacement   Transaction? @relation("replacement", fields: [replacementId, userId], references: [id, userId], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([transactionId, userId])
+  @@unique([splitId, userId])
+  @@unique([replacementId, userId])
+  @@index([userId])
 }

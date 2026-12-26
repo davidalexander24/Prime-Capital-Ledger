@@ -2,8 +2,11 @@ import { cache } from "react";
 import prisma from "@/lib/prisma";
 import { currencyForTicker, type Currency } from "@/lib/currency";
 import { addDays, dayOf, FIRST_TRADE_DAY, todayInJakarta } from "@/lib/dates";
+import { COUNTED } from "@/lib/ledgerTables";
 import { converter, replay, type Replay, type ToBase, type Trade } from "@/lib/ledger";
 import { getHistoricalPrices, getUsdIdrRate } from "@/lib/marketData";
+import { inTodaysShares } from "@/lib/splits";
+import type { RecordedSplit } from "@/lib/types";
 
 // Request-scoped memoization. React's cache() dedupes these across every
 // server function invoked during a single page render, so the dashboard's
@@ -23,15 +26,36 @@ export function historyStart(firstTrade: string): string {
   return day > FIRST_TRADE_DAY ? day : FIRST_TRADE_DAY;
 }
 
-// Full transaction ledger with asset relation, in the order the trades were
-// made and entered. Dates have no time, so the entry order decides within one.
+// Every split that counts.
+const getSplits = cache((userId: string) =>
+  prisma.stockSplit.findMany({ where: { userId, ...COUNTED }, include: { asset: true } })
+);
+
+// The same for the forms, which say what an older trade is in today's shares.
+export async function getRecordedSplits(userId: string): Promise<RecordedSplit[]> {
+  return (await getSplits(userId)).map((s) => ({
+    ticker: s.asset.ticker,
+    newShares: s.newShares.toNumber(),
+    oldShares: s.oldShares.toNumber(),
+    effectiveDate: dayOf(s.effectiveDate),
+  }));
+}
+
+// Every trade that counts, with its asset, in the order the trades were made
+// and entered. Dates have no time, so the entry order decides within one.
 export const getLedger = cache(async (userId: string) => {
-  return prisma.transaction.findMany({
-    where: { userId },
-    include: { asset: true },
-    orderBy: [{ date: "asc" }, { createdAt: "asc" }, { id: "asc" }],
-  });
+  const [trades, splits] = await Promise.all([
+    prisma.transaction.findMany({
+      where: { userId, ...COUNTED },
+      include: { asset: true },
+      orderBy: [{ date: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+    }),
+    getSplits(userId),
+  ]);
+  return trades.map((trade) => inTodaysShares(trade, splits));
 });
+
+export type LedgerTrade = Awaited<ReturnType<typeof getLedger>>[number];
 
 export const getCompanyNames = cache(async (userId: string): Promise<Map<string, string>> => {
   const ledger = await getLedger(userId);

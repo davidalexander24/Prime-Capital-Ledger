@@ -1,17 +1,25 @@
 "use server";
 
-import prisma from "@/lib/prisma";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
 import { currencyForTicker, isSupportedTicker } from "@/lib/currency";
 import { tradeDateError } from "@/lib/dates";
 import { formatMoney, formatQuantity } from "@/lib/format";
 import { Decimal } from "@/lib/ledger";
-
-type ActionResponse = {
-  success: boolean;
-  message: string;
-};
+import {
+  asStored,
+  assetIds,
+  CHANGED_MEANWHILE,
+  COUNTED,
+  fits,
+  forUser,
+  isFormId,
+  nextVersionId,
+  OUT_OF_DATE,
+  refuse,
+  sameTrade,
+  writeLedger,
+  type TradeFields,
+  type WriteResult,
+} from "@/lib/ledgerTables";
 
 export interface LogTransactionInput {
   ticker: string;
@@ -25,7 +33,7 @@ export interface LogTransactionInput {
 }
 
 function validateInput(input: LogTransactionInput): string | null {
-  if (!input.ticker || input.ticker.trim().length === 0) {
+  if (typeof input?.ticker !== "string" || input.ticker.trim().length === 0) {
     return "Ticker symbol is required.";
   }
   if (!isSupportedTicker(input.ticker)) {
@@ -49,178 +57,104 @@ function validateInput(input: LogTransactionInput): string | null {
   return tradeDateError(input.date);
 }
 
-// Shares to the 9 decimals the ledger keeps.
-function sharesTraded({ inputMode, amount, pricePerShare }: LogTransactionInput): number {
-  if (inputMode === "shares") return amount;
-  return new Decimal(amount).div(pricePerShare).toDecimalPlaces(9).toNumber();
+// The trade as the ledger will keep it, or why it can't.
+async function toFields(input: LogTransactionInput): Promise<TradeFields | string> {
+  const problem = validateInput(input);
+  if (problem) return problem;
+
+  const { amount, pricePerShare, inputMode, type } = input;
+  const amounts = {
+    quantity: asStored.quantity(inputMode === "shares" ? amount : new Decimal(amount).div(pricePerShare)),
+    executionPrice: asStored.money(pricePerShare),
+    fee: asStored.money(input.fee || 0),
+  };
+  if (!amounts.quantity.gt(0) || !amounts.executionPrice.gt(0)) return "The amount or the price is too small.";
+  if (!fits(amounts)) return "The amount, the price or the fee is too large.";
+
+  const ticker = input.ticker.trim().toUpperCase();
+  const ids = await assetIds(new Map([[ticker, String(input.companyName ?? "")]]));
+  return { assetId: ids.get(ticker)!, type, ...amounts, date: asStored.date(input.date) };
 }
 
-export async function createManualTransaction(
-  input: LogTransactionInput
-): Promise<ActionResponse> {
-  try {
-    const session = await getServerSession(authOptions);
-    if (!session || !session.user) {
-      return { success: false, message: "Unauthorized" };
-    }
-    const userId = session.user.id;
+export async function createManualTransaction(input: LogTransactionInput, formId: string): Promise<WriteResult> {
+  return forUser(async (userId) => {
+    if (!isFormId(formId)) return OUT_OF_DATE;
+    const fields = await toFields(input);
+    if (typeof fields === "string") return refuse(fields);
 
-    const validationError = validateInput(input);
-    if (validationError) {
-      return { success: false, message: validationError };
-    }
-
-    const quantity = sharesTraded(input);
-
+    const { type, quantity, executionPrice } = fields;
     const ticker = input.ticker.trim().toUpperCase();
-    const companyName =
-      input.companyName.trim() || `${ticker} Inc`;
     const currency = currencyForTicker(ticker);
-    const transactionDate = new Date(input.date);
+    const shares = `${formatQuantity(quantity.toNumber())} shares`;
+    const logged = {
+      success: true as const,
+      message: `Successfully logged ${type} of ${
+        input.inputMode === "dollars" ? `${shares} (${formatMoney(input.amount, currency)})` : shares
+      } of ${ticker} at ${formatMoney(executionPrice.toNumber(), currency)}/share.`,
+    };
 
-    await prisma.$transaction(async (tx) => {
-      // Upsert the Asset record. Assets are shared by every user, so the
-      // currency is rewritten too: a row created with the wrong one heals here.
-      const asset = await tx.asset.upsert({
-        where: { ticker },
-        update: { currency },
-        create: {
-          ticker,
-          companyName,
-          currency,
-        },
-      });
-
-      // Create the Transaction record
-      await tx.transaction.create({
-        data: {
-          userId,
-          assetId: asset.id,
-          type: input.type,
-          quantity,
-          executionPrice: input.pricePerShare,
-          fee: input.fee || 0,
-          date: transactionDate,
-        },
-      });
+    return writeLedger(userId, async (tx) => {
+      const saved = await tx.transaction.findFirst({ where: { id: formId, userId }, include: { asset: true } });
+      if (saved && !sameTrade(saved, fields)) {
+        const { ticker, currency } = saved.asset!;
+        const price = formatMoney(saved.executionPrice.toNumber(), currency);
+        return refuse(
+          `This trade was already saved as ${saved.type} ${formatQuantity(saved.quantity.toNumber())} ${ticker} at ${price}. Reload the page and edit it there.`
+        );
+      }
+      if (!saved) await tx.transaction.create({ data: { ...fields, id: formId, userId } });
+      return logged;
     });
-
-    const displayQty =
-      input.inputMode === "dollars"
-        ? `${formatQuantity(quantity)} shares (${formatMoney(input.amount, currency)})`
-        : `${formatQuantity(quantity)} shares`;
-
-    return {
-      success: true,
-      message: `Successfully logged ${input.type} of ${displayQty} of ${ticker} at ${formatMoney(input.pricePerShare, currency)}/share.`,
-    };
-  } catch (error: unknown) {
-    console.error("Error creating manual transaction:", error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Failed to create transaction.",
-    };
-  }
+  });
 }
 
-export async function updateTransaction(
-  transactionId: string,
-  input: LogTransactionInput
-): Promise<ActionResponse> {
-  try {
-    const session = await getServerSession(authOptions);
-    if (!session || !session.user) {
-      return { success: false, message: "Unauthorized" };
-    }
-    const userId = session.user.id;
+// Writes the new version beside the old one and takes the old one out of the count.
+export async function updateTransaction(transactionId: string, input: LogTransactionInput): Promise<WriteResult> {
+  return forUser(async (userId) => {
+    if (typeof transactionId !== "string") return OUT_OF_DATE;
+    const fields = await toFields(input);
+    if (typeof fields === "string") return refuse(fields);
+    const updated = { success: true as const, message: "Transaction updated successfully." };
 
-    // Verify ownership
-    const existing = await prisma.transaction.findFirst({
-      where: { id: transactionId, userId },
-    });
-    if (!existing) {
-      return { success: false, message: "Transaction not found." };
-    }
-
-    const validationError = validateInput(input);
-    if (validationError) {
-      return { success: false, message: validationError };
-    }
-
-    const quantity = sharesTraded(input);
-
-    const ticker = input.ticker.trim().toUpperCase();
-    const companyName = input.companyName.trim() || `${ticker} Inc`;
-    const currency = currencyForTicker(ticker);
-    const transactionDate = new Date(input.date);
-
-    await prisma.$transaction(async (tx) => {
-      const asset = await tx.asset.upsert({
-        where: { ticker },
-        update: { currency },
-        create: {
-          ticker,
-          companyName,
-          currency,
-        },
+    return writeLedger(userId, async (tx) => {
+      const trade = await tx.transaction.findFirst({
+        where: { id: transactionId, userId },
+        include: { correction: true, replaces: true },
       });
+      if (!trade) return refuse("Transaction not found.");
 
-      await tx.transaction.update({
-        where: { id: transactionId },
-        data: {
-          assetId: asset.id,
-          type: input.type,
-          quantity,
-          executionPrice: input.pricePerShare,
-          fee: input.fee || 0,
-          date: transactionDate,
-        },
-      });
+      if (trade.correction) {
+        // The same edit a second time is fine, as long as what it wrote still counts.
+        const { replacementId } = trade.correction;
+        const replacement =
+          replacementId && (await tx.transaction.findFirst({ where: { id: replacementId, userId, ...COUNTED } }));
+        return replacement && sameTrade(replacement, fields) ? updated : CHANGED_MEANWHILE;
+      }
+      if (sameTrade(trade, fields)) return { success: true, message: "Nothing changed." };
+
+      const replacementId = nextVersionId(trade);
+      const { createdAt, importSessionId } = trade;
+      await tx.transaction.create({ data: { ...fields, id: replacementId, userId, createdAt, importSessionId } });
+      await tx.correction.create({ data: { userId, transactionId, replacementId } });
+      return updated;
     });
-
-    return {
-      success: true,
-      message: `Transaction updated successfully.`,
-    };
-  } catch (error: unknown) {
-    console.error("Error updating transaction:", error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Failed to update transaction.",
-    };
-  }
+  });
 }
 
-export async function deleteTransaction(
-  transactionId: string
-): Promise<ActionResponse> {
-  try {
-    const session = await getServerSession(authOptions);
-    if (!session || !session.user) {
-      return { success: false, message: "Unauthorized" };
-    }
-    const userId = session.user.id;
+// The trade stays in the ledger and no longer counts.
+export async function removeTransaction(transactionId: string): Promise<WriteResult> {
+  return forUser(async (userId) => {
+    if (typeof transactionId !== "string") return OUT_OF_DATE;
 
-    const existing = await prisma.transaction.findFirst({
-      where: { id: transactionId, userId },
+    return writeLedger(userId, async (tx) => {
+      const trade = await tx.transaction.findFirst({
+        where: { id: transactionId, userId },
+        include: { correction: true },
+      });
+      if (!trade) return refuse("Transaction not found.");
+      if (trade.correction?.replacementId) return CHANGED_MEANWHILE;
+      if (!trade.correction) await tx.correction.create({ data: { userId, transactionId } });
+      return { success: true, message: "Transaction removed." };
     });
-    if (!existing) {
-      return { success: false, message: "Transaction not found." };
-    }
-
-    await prisma.transaction.delete({
-      where: { id: transactionId },
-    });
-
-    return {
-      success: true,
-      message: "Transaction deleted successfully.",
-    };
-  } catch (error: unknown) {
-    console.error("Error deleting transaction:", error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Failed to delete transaction.",
-    };
-  }
+  });
 }

@@ -25,6 +25,8 @@ export function FileUploader() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewRows, setPreviewRows] = useState<ParsedRow[]>([]);
   const [sourceDate, setSourceDate] = useState<string | null>(null);
+  // Made with each preview. The import takes it, so confirming twice imports once.
+  const [formId, setFormId] = useState("");
 
   const [commitStatus, setCommitStatus] = useState<
     "idle" | "loading" | "success" | "error"
@@ -112,6 +114,7 @@ export function FileUploader() {
 
       if (res.success) {
         setPreviewRows(res.data.rows);
+        setFormId(crypto.randomUUID());
         setSourceDate(res.data.sourceDate);
         setCommitStatus("idle");
         setCommitMessage("");
@@ -138,11 +141,11 @@ export function FileUploader() {
 
     try {
       const filename = selectedFile?.name || "Unknown_File.pdf";
-      const res = await commitParsedTransactions(previewRows, filename);
+      const res = await commitParsedTransactions(previewRows, filename, formId);
+      router.refresh();
       if (res.success) {
         setCommitStatus("success");
         setCommitMessage(res.message);
-        router.refresh();
         setTimeout(() => {
           setPreviewOpen(false);
           clearSelection();

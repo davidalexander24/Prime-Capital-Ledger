@@ -10,7 +10,7 @@ const addDays = (day: string, days: number) => new Date(Date.parse(day) + days *
 export const isWeekend = (day: string) => new Date(day).getUTCDay() % 6 === 0;
 
 // mulberry32: small, and the same on every machine.
-function random(seed: number): () => number {
+export function random(seed: number): () => number {
   let state = seed | 0;
   return () => {
     state = (state + 0x6d2b79f5) | 0;

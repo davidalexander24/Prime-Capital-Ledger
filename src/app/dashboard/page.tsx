@@ -14,6 +14,7 @@ import {
 } from "@/app/actions/dashboard";
 import { getPortfolioHoldings } from "@/app/actions/portfolio";
 import { formatDate } from "@/lib/format";
+import { getRecordedSplits } from "@/lib/requestData";
 
 export const dynamic = "force-dynamic";
 
@@ -24,11 +25,12 @@ export default async function DashboardPage() {
     redirect("/login");
   }
 
-  const [valuationRes, transactionsRes, moversRes, portfolioRes] = await Promise.all([
+  const [valuationRes, transactionsRes, moversRes, portfolioRes, splits] = await Promise.all([
     getHistoricalValuations(),
     getRecentTransactions(),
     getHoldingsDailyChange(),
     getPortfolioHoldings(),
+    getRecordedSplits(session.user.id),
   ]);
   const portfolio = portfolioRes.data;
 
@@ -80,6 +82,7 @@ export default async function DashboardPage() {
 
       <TransactionTable
         data={transactionsRes.data ?? []}
+        splits={splits}
         title="Recent transactions"
         subtitle="Your latest buy and sell entries"
         viewAllHref="/dashboard/transactions"

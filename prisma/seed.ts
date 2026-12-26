@@ -13,36 +13,42 @@ async function main() {
         throw new Error('Refusing to run seed in production.');
     }
 
+    // The ledger can't be emptied, so there is no starting over in a database that somebody uses. This also
+    // keeps the login below out of production, should DATABASE_URL point there.
+    if ((await prisma.user.count()) > 0) {
+        console.log('This database already has accounts, so nothing was changed.');
+        return;
+    }
+
     console.log('Seeding development data...');
 
     const passwordHash = await bcrypt.hash(DEV_PASSWORD, 10);
 
-    const user = await prisma.user.upsert({
-        where: { email: DEV_EMAIL },
-        update: {
-            name: DEV_NAME,
-            password: passwordHash,
-        },
-        create: {
+    await prisma.$transaction((tx) => seed(tx, passwordHash));
+
+    console.log('Seeding complete.');
+    console.log(`Dev login: ${DEV_EMAIL} / ${DEV_PASSWORD}`);
+}
+
+async function seed(prisma: Prisma.TransactionClient, passwordHash: string) {
+    const user = await prisma.user.create({
+        data: {
             email: DEV_EMAIL,
             name: DEV_NAME,
             password: passwordHash,
         },
     });
 
-    await prisma.dailyValuation.deleteMany({ where: { userId: user.id } });
-    await prisma.transaction.deleteMany({ where: { userId: user.id } });
-
     // Assets
     const msft = await prisma.asset.upsert({
         where: { ticker: 'MSFT' },
-        update: { companyName: 'Microsoft Corporation', currency: 'USD' },
+        update: {},
         create: { ticker: 'MSFT', companyName: 'Microsoft Corporation', currency: 'USD' },
     });
 
     const aapl = await prisma.asset.upsert({
         where: { ticker: 'AAPL' },
-        update: { companyName: 'Apple Inc.', currency: 'USD' },
+        update: {},
         create: { ticker: 'AAPL', companyName: 'Apple Inc.', currency: 'USD' },
     });
 
@@ -101,9 +107,6 @@ async function main() {
             }
         ]
     });
-
-    console.log('Seeding complete.');
-    console.log(`Dev login: ${DEV_EMAIL} / ${DEV_PASSWORD}`);
 }
 
 main()

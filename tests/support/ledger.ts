@@ -9,11 +9,13 @@ type Fields = Record<string, unknown>;
 
 export const USER = "user-1";
 
-const tables: Record<"user" | "asset" | "transaction" | "importSession", Row[]> = {
+const tables: Record<"user" | "asset" | "transaction" | "importSession" | "stockSplit" | "correction", Row[]> = {
   user: [],
   asset: [],
   transaction: [],
   importSession: [],
+  stockSplit: [],
+  correction: [],
 };
 const history = new Map<string, Map<string, { close: number; adjclose: number }>>();
 const live = new Map<string, { price: number; change: number }>();
@@ -69,11 +71,12 @@ export function trade(
   });
 }
 
-// Changes a stored trade the way an edit in the app does.
+// Changes a trade the way an edit in the app does: a new version, and a correction for the old one.
 export function edit(row: Row, data: Fields) {
   const { ticker, ...rest } = data;
-  Object.assign(find("transaction", row.id), stored("transaction", rest));
-  if (ticker) find("transaction", row.id).assetId = assetFor(ticker as string).id;
+  const assetId = ticker ? assetFor(ticker as string).id : row.assetId;
+  const replacement = insert("transaction", { ...row, ...rest, assetId, id: `${row.id}.2` });
+  insert("correction", { userId: row.userId, transactionId: row.id, replacementId: replacement.id });
 }
 
 export const storedTrades = () => tables.transaction.length;
@@ -106,22 +109,29 @@ export const repairYahoo = () => broken.clear();
 
 // ---- Prisma ---------------------------------------------------------------
 
-const SCALE: Record<string, number> = { quantity: 9, executionPrice: 4, fee: 4 };
+const SCALE: Record<string, number> = { quantity: 9, executionPrice: 4, fee: 4, newShares: 9, oldShares: 9 };
 
 // What the columns of schema.prisma keep: Decimal(19, 9), Decimal(19, 4), Date.
 function stored(table: string, data: Fields): Fields {
-  if (table !== "transaction") return { ...data };
+  if (table !== "transaction" && table !== "stockSplit") return { ...data };
   return Object.fromEntries(
     Object.entries(data).map(([key, value]) => {
       if (key in SCALE) return [key, new Prisma.Decimal(value as string).toDecimalPlaces(SCALE[key], Prisma.Decimal.ROUND_HALF_UP)];
-      if (key === "date") return [key, utcDay(value)];
+      if (key === "date" || key === "effectiveDate") return [key, utcDay(value)];
       return [key, value];
     })
   );
 }
 
 function insert(table: keyof typeof tables, data: Fields): Row {
-  const defaults = table === "transaction" ? { fee: 0, assetId: null, importSessionId: null } : {};
+  const defaults = {
+    transaction: { fee: 0, assetId: null, importSessionId: null },
+    correction: { transactionId: null, splitId: null, replacementId: null },
+  }[table as string];
+  const taken = (key: string) => data[key] != null && tables[table].some((row) => row[key] === data[key]);
+  if (taken("id") || (table === "correction" && ["transactionId", "splitId", "replacementId"].some(taken))) {
+    throw new Error(`Unique constraint failed on "${table}"`);
+  }
   const row = { id: newId(table), createdAt: new Date(), ...stored(table, { ...defaults, ...data }) } as Row;
   tables[table].push(row);
   return row;
@@ -138,11 +148,15 @@ function compare(a: unknown, b: unknown): number {
 const isFilter = (value: unknown): value is Fields =>
   typeof value === "object" && value !== null && !(value instanceof Date) && !Prisma.Decimal.isDecimal(value);
 
+// The correction that takes a trade or a split out of the count.
+const correctionOf = ({ id }: Row) => tables.correction.find((c) => c.transactionId === id || c.splitId === id) ?? null;
+
 function matches(row: Row, where: Fields = {}): boolean {
   return Object.entries(where).every(([key, want]) => {
     if (want === undefined) return true;
     if (key === "OR") return (want as Fields[]).some((part) => matches(row, part));
     if (key === "AND") return [want].flat().every((part) => matches(row, part as Fields));
+    if (key === "correction" && want === null) return correctionOf(row) === null;
     if (key === "asset") return matches(find("asset", row.assetId), want as Fields);
     const have = row[key];
     if (!isFilter(want)) return want === null || have === null ? have === want : compare(have, want) === 0;
@@ -158,6 +172,22 @@ function matches(row: Row, where: Fields = {}): boolean {
       throw new Error(`The test database does not know the filter "${op}"`);
     });
   });
+}
+
+const relations: Record<string, (row: Row) => Row | null | undefined> = {
+  asset: (row) => find("asset", row.assetId),
+  correction: correctionOf,
+  replaces: (row) => tables.correction.find((c) => c.replacementId === row.id),
+  transaction: (row) => find("transaction", row.transactionId),
+  replacement: (row) => find("transaction", row.replacementId),
+};
+
+function withRelations(row: Row, include: Fields = {}): Row {
+  const included = Object.entries(include).map(([key, nested]) => {
+    const related = relations[key](row);
+    return [key, related ? withRelations(related, (nested as Query).include) : null];
+  });
+  return { ...row, ...Object.fromEntries(included) };
 }
 
 type Query = { where?: Fields; orderBy?: Fields | Fields[]; take?: number; include?: Fields };
@@ -176,13 +206,11 @@ function select(table: keyof typeof tables, { where, orderBy, take, include }: Q
       }
       return 0;
     });
-  return rows.slice(0, take).map((row) => ({
-    ...row,
-    ...(include?.asset ? { asset: row.assetId ? { ...find("asset", row.assetId) } : null } : {}),
-  }));
+  return rows.slice(0, take).map((row) => withRelations(row, include));
 }
 
-const model = (table: keyof typeof tables) => ({
+// All that the triggers in the database leave of a table of the ledger.
+const appendOnly = (table: keyof typeof tables) => ({
   findMany: async (query?: Query) => select(table, query),
   findFirst: async (query?: Query) => select(table, query)[0] ?? null,
   findUnique: async (query: Query) => select(table, query)[0] ?? null,
@@ -192,6 +220,10 @@ const model = (table: keyof typeof tables) => ({
     data.forEach((row) => insert(table, row));
     return { count: data.length };
   },
+});
+
+const model = (table: keyof typeof tables) => ({
+  ...appendOnly(table),
   update: async ({ where, data }: { where: Fields; data: Fields }) => {
     const row = tables[table].find((r) => matches(r, where));
     if (!row) throw new Error("Record to update not found");
@@ -206,8 +238,12 @@ const model = (table: keyof typeof tables) => ({
 const models = {
   user: model("user"),
   asset: model("asset"),
-  transaction: model("transaction"),
-  importSession: model("importSession"),
+  transaction: appendOnly("transaction"),
+  importSession: appendOnly("importSession"),
+  stockSplit: appendOnly("stockSplit"),
+  correction: appendOnly("correction"),
+  // The one raw query: locking the row of the user. Nothing here runs at the same time, so finding it is enough.
+  $queryRaw: async (_: TemplateStringsArray, userId: string) => select("user", { where: { id: userId } }),
 };
 
 export const prisma = {

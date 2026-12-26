@@ -8,6 +8,11 @@ const USD_AMOUNT = new Intl.NumberFormat("en-US", {
 const IDR_AMOUNT = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 0 });
 const QUANTITY = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
 
+// As the ledger stores them: four decimals for money, nine for shares.
+const EXACT_USD = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const EXACT_IDR = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 4 });
+const EXACT_QUANTITY = new Intl.NumberFormat("en-US", { maximumFractionDigits: 9 });
+
 export function formatMoney(
   value: number,
   currency: string,
@@ -41,6 +46,16 @@ export function formatPercent(
 export function formatQuantity(value: number): string {
   return QUANTITY.format(value);
 }
+
+// Without rounding, for the places that compare two versions of a trade.
+export const formatExactQuantity = (value: number): string => EXACT_QUANTITY.format(value);
+
+export const formatExactMoney = (value: number, currency: string): string =>
+  currency === "IDR" ? `Rp${EXACT_IDR.format(value)}` : `$${EXACT_USD.format(value)}`;
+
+// "3-for-1".
+export const formatSplit = ({ newShares, oldShares }: { newShares: number; oldShares: number }): string =>
+  `${formatExactQuantity(newShares)}-for-${formatExactQuantity(oldShares)}`;
 
 const dateFormats = new Map<string, Intl.DateTimeFormat>();
 

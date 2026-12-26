@@ -1,12 +1,21 @@
 "use server";
 
-import prisma from "@/lib/prisma";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import type { Transaction } from "@prisma/client";
-import { currencyForTicker } from "@/lib/currency";
 import { dayOf, tradeDateError } from "@/lib/dates";
-import { Decimal } from "@/lib/ledger";
+import {
+  asStored,
+  assetIds,
+  COUNTED,
+  fits,
+  forUser,
+  isFormId,
+  OUT_OF_DATE,
+  refuse,
+  writeLedger,
+  type WriteResult,
+} from "@/lib/ledgerTables";
 
 async function extractPdfText(buffer: Buffer): Promise<string> {
   const { extractText, getDocumentProxy } = await import("unpdf");
@@ -38,9 +47,7 @@ export type ParseResult =
   | { success: true; data: { sourceDate: string; rows: ParsedRow[] } }
   | { success: false; error: string };
 
-export type CommitResult =
-  | { success: true; message: string; imported: number; skipped: number }
-  | { success: false; message: string };
+export type CommitResult = WriteResult<{ imported: number; skipped: number }>;
 
 async function resolveCompanyName(
   ticker: string,
@@ -274,11 +281,23 @@ export async function parsePdfTransactions(
   }
 }
 
+function amountsOf(r: ParsedRow) {
+  return {
+    quantity: asStored.quantity(r.quantityRaw ?? r.quantity),
+    executionPrice: asStored.money(r.priceRaw ?? r.price),
+    fee: asStored.money(r.feeRaw ?? r.fee),
+  };
+}
+
 function rowError(r: ParsedRow): string | null {
   if (r.type !== "BUY" && r.type !== "SELL") return "This is not a purchase or a sale.";
+  if (typeof r.ticker !== "string" || !r.ticker) return "The ticker is missing.";
   if (!(Number(r.quantityRaw ?? r.quantity) > 0)) return "The quantity must be a positive number.";
   if (!(Number(r.priceRaw ?? r.price) > 0)) return "The price must be a positive number.";
   if (!Number.isFinite(Number(r.feeRaw ?? r.fee))) return "The fee must be a number.";
+  const amounts = amountsOf(r);
+  if (!amounts.quantity.gt(0) || !amounts.executionPrice.gt(0)) return "The quantity or the price is too small.";
+  if (!fits(amounts)) return "The quantity, the price or the fee is too large.";
   return tradeDateError(r.date);
 }
 
@@ -287,138 +306,79 @@ function fillKey(t: Pick<Transaction, "assetId" | "type" | "date" | "quantity" |
   return [t.assetId, t.type, dayOf(t.date), t.quantity.toFixed(9), t.executionPrice.toFixed(4)].join("|");
 }
 
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 export async function commitParsedTransactions(
   rows: ParsedRow[],
-  filename: string
+  filename: string,
+  formId: string
 ): Promise<CommitResult> {
-  try {
-    const session = await getServerSession(authOptions);
-    if (!session || !session.user) {
-      return { success: false, message: "Unauthorized" };
-    }
-    const userId = session.user.id;
-
-    if (!rows || rows.length === 0) {
-      return { success: false, message: "No rows to import." };
-    }
+  return forUser(async (userId) => {
+    if (!isFormId(formId)) return OUT_OF_DATE;
+    if (!Array.isArray(rows) || rows.length === 0) return refuse("No rows to import.");
 
     // Rows come back from the browser, so they are checked again here. One bad
     // row refuses the statement: half of one would give wrong numbers.
     for (const r of rows) {
       const problem = rowError(r);
-      if (problem) {
-        return { success: false, message: `${r.type} ${r.ticker}: ${problem} Nothing was imported.` };
-      }
+      if (problem) return refuse(`${r.type} ${r.ticker}: ${problem} Nothing was imported.`);
     }
 
-    let imported = 0;
-    let skipped = 0;
+    const names = new Map<string, string>();
+    for (const r of rows) {
+      const ticker = r.ticker.toUpperCase();
+      if (!names.has(ticker)) names.set(ticker, String(r.companyName ?? ""));
+    }
+    const ids = await assetIds(names);
+    const trades = rows.map((r) => ({
+      ...amountsOf(r),
+      assetId: ids.get(r.ticker.toUpperCase())!,
+      type: r.type,
+      date: asStored.date(r.date),
+    }));
+    const nothingNew = {
+      success: true as const,
+      message:
+        rows.length === 1 ? "This trade is already in the ledger." : `All ${rows.length} trades are already in the ledger.`,
+      imported: 0,
+      skipped: rows.length,
+    };
 
-    await prisma.$transaction(async (tx) => {
-      const importSession = await tx.importSession.create({
-        data: {
-          userId,
-          filename,
-          source: "Brokerage PDF"
-        }
-      });
-
-      const assetIds = new Map<string, string>();
-      for (const r of rows) {
-        const ticker = r.ticker.toUpperCase();
-        if (assetIds.has(ticker)) continue;
-        const placeholder = `${ticker} Inc`;
-        const incomingName = r.companyName?.trim() || placeholder;
-        // The currency is derived here rather than taken from r.currency.
-        const currency = currencyForTicker(ticker);
-
-        const existingAsset = await tx.asset.findUnique({ where: { ticker } });
-        const shouldUpdateName =
-          existingAsset &&
-          incomingName !== placeholder &&
-          (existingAsset.companyName === placeholder ||
-            existingAsset.companyName.trim().length === 0);
-
-        const asset = await tx.asset.upsert({
-          where: { ticker },
-          update: shouldUpdateName
-            ? { companyName: incomingName, currency }
-            : { currency },
-          create: {
-            ticker,
-            companyName: incomingName,
-            currency,
-          },
-        });
-        assetIds.set(ticker, asset.id);
-      }
-
-      const trades = rows.map((r) => ({
-        assetId: assetIds.get(r.ticker.toUpperCase())!,
-        type: r.type,
-        date: new Date(r.date),
-        // As the columns will keep them, so that they can be compared.
-        quantity: new Decimal(r.quantityRaw ?? r.quantity).toDecimalPlaces(9),
-        executionPrice: new Decimal(r.priceRaw ?? r.price).toDecimalPlaces(4),
-        fee: r.feeRaw ?? r.fee,
-      }));
+    return writeLedger(userId, async (tx) => {
+      if (await tx.importSession.findFirst({ where: { id: formId, userId } })) return nothingNew;
 
       // A statement can hold the same fill twice, and both are real. So copies
       // are counted: only as many are skipped as the ledger held before.
       const stored = await tx.transaction.findMany({
         where: {
           userId,
-          assetId: { in: [...assetIds.values()] },
+          assetId: { in: [...ids.values()] },
           date: { in: trades.map((t) => t.date) },
+          ...COUNTED,
         },
       });
       const copies = new Map<string, number>();
       for (const t of stored) copies.set(fillKey(t), (copies.get(fillKey(t)) ?? 0) + 1);
 
       const importedAt = Date.now();
-      for (const [index, trade] of trades.entries()) {
+      const added = trades.flatMap((trade, index) => {
         const left = copies.get(fillKey(trade)) ?? 0;
         if (left > 0) {
           copies.set(fillKey(trade), left - 1);
-          skipped++;
-          continue;
+          return [];
         }
+        // Trades of one day replay in this order, the one of the statement.
+        return [{ ...trade, userId, importSessionId: formId, createdAt: new Date(importedAt + index) }];
+      });
+      if (added.length === 0) return nothingNew;
 
-        await tx.transaction.create({
-          data: {
-            ...trade,
-            userId,
-            importSessionId: importSession.id,
-            // Trades of one day replay in this order, the one of the statement.
-            createdAt: new Date(importedAt + index),
-          },
-        });
-        imported++;
-      }
-    }, {
-      maxWait: 15000, // 15s to get a connection
-      timeout: 120000, // 2 minutes to process all rows
+      await tx.importSession.create({ data: { id: formId, userId, filename: String(filename) } });
+      await tx.transaction.createMany({ data: added });
+
+      const skipped = rows.length - added.length;
+      const message = [`Imported ${plural(added.length, "transaction")}`];
+      if (skipped > 0) message.push(`skipped ${plural(skipped, "duplicate")}`);
+      return { success: true, message: `${message.join(", ")}.`, imported: added.length, skipped };
     });
-
-    const parts = [
-      `Imported ${imported} transaction${imported === 1 ? "" : "s"}`,
-    ];
-    if (skipped > 0) {
-      parts.push(
-        `skipped ${skipped} duplicate${skipped === 1 ? "" : "s"}`
-      );
-    }
-    return {
-      success: true,
-      message: parts.join(", ") + ".",
-      imported,
-      skipped,
-    };
-  } catch (error: unknown) {
-    console.error("PDF commit error:", error);
-    return {
-      success: false,
-      message: error instanceof Error ? error.message : "Failed to import transactions.",
-    };
-  }
+  });
 }

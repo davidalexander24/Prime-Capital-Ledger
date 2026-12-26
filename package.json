@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "db:seed": "prisma db seed",
+    "db:backup": "tsx scripts/backup.ts",
     "lint": "eslint",
     "test": "vitest run",
     "postinstall": "prisma generate"

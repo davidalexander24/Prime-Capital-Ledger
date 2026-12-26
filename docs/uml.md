@@ -59,7 +59,7 @@ flowchart LR
 | UC4 | Logout | Menghapus session dari `Session` table |
 | UC5 | View Dashboard | Ringkasan total value, P&L, valuation chart, top traded |
 | UC6 | View Portfolio Holdings | Tabel agregasi posisi berdasarkan transaksi |
-| UC7 | View Transaction Ledger | Daftar lengkap transaksi BUY/SELL |
+| UC7 | View Transaction Ledger | Daftar transaksi BUY/SELL yang dihitung, beserta riwayat perubahannya |
 | UC8 | Log Manual Transaction | Form input transaksi dengan ticker search |
 | UC9 | Import PDF Statement | Upload laporan Ajaib, preview, commit |
 | UC10 | View Analytics | Return bulanan, alokasi per saham, metrik risiko |
@@ -130,6 +130,25 @@ classDiagram
         +computeNetValue() Decimal
     }
 
+    class StockSplit {
+        +String id
+        +String userId
+        +String assetId
+        +Decimal newShares
+        +Decimal oldShares
+        +Date effectiveDate
+        +DateTime createdAt
+    }
+
+    class Correction {
+        +String id
+        +String userId
+        +String transactionId
+        +String splitId
+        +String replacementId
+        +DateTime createdAt
+    }
+
     class DailyValuation {
         +String id
         +String userId
@@ -152,7 +171,13 @@ classDiagram
     User "1" --> "0..*" Account       : authProviders
     User "1" --> "0..*" Session       : sessions
     User "1" --> "0..*" Transaction   : transactions
+    User "1" --> "0..*" StockSplit    : splits
+    User "1" --> "0..*" Correction    : corrections
     User "1" --> "0..*" DailyValuation: valuations
+    Asset "1" --> "0..*" StockSplit   : splitOf
+    Correction "0..1" --> "0..1" Transaction : takesOut
+    Correction "0..1" --> "0..1" Transaction : replacement
+    Correction "0..1" --> "0..1" StockSplit  : takesOut
     Asset "1" --> "0..*" Transaction  : appearsIn
     Transaction --> TransactionType   : type
 ```
@@ -161,6 +186,7 @@ classDiagram
 
 - **`User`** adalah aggregate root untuk semua data milik pengguna; cascade delete diterapkan pada `Account` dan `Session`.
 - **`Asset`** bersifat global (master data), di-share antar user, tidak punya `userId`.
-- **`Transaction`** dapat diubah dan dihapus oleh pemiliknya. Posisi, modal, dan laba selalu dihitung ulang darinya (`src/lib/ledger.ts`).
+- **`Transaction`** tidak pernah diubah setelah disimpan. Mengubah atau menghapus transaksi menulis sebuah **`Correction`**, dan database menolak `UPDATE` serta `DELETE`. Posisi, modal, dan laba selalu dihitung ulang dari transaksi yang masih dihitung (`src/lib/ledger.ts`).
+- **`StockSplit`** diterapkan saat ledger dibaca (`src/lib/splits.ts`), sehingga transaksi lama tetap seperti saat dicatat.
 - **`DailyValuation`** ada di skema tetapi belum dipakai aplikasi: nilai masa lalu dihitung dari ledger dan disimpan sementara di Redis.
 - Enumerasi **`TransactionType`** disimpan di level PostgreSQL sebagai `ENUM`, bukan `string`, untuk integritas data.

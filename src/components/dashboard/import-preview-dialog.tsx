@@ -84,7 +84,7 @@ export function ImportPreviewDialog({
           )}
         </div>
 
-        <p className="text-[12px] text-fg-4">Duplicates of existing transactions are skipped automatically.</p>
+        <p className="text-[12px] text-fg-4">Trades that already count in the ledger are skipped. One that you removed is added again.</p>
 
         {status === "success" && (
           <div role="status" className={notice({ tone: "success" })}>
