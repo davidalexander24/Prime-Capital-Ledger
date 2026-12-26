@@ -231,7 +231,7 @@ Cumulative return: 1.10 × 1.10 × 0.97727 = +18.25%. Max drawdown: 2.27%. Avera
     </td>
     <td width="50%">
       <img src="docs/screenshots/transactions.png" width="100%" />
-      <br/><b>Transactions</b> - buy and sell ledger
+      <br/><b>Transactions</b> - buy and sell ledger, with every change listed
     </td>
   </tr>
   <tr>
